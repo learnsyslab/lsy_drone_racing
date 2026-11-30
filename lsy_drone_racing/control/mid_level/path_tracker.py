@@ -81,7 +81,7 @@ class PathTracker:
         updated = updated or self._reference is None
         self._reference = ref
         if updated:
-            self._on_new_reference(ref, obs)
+            self._on_new_reference(ref, obs)  # called for MLC's derived from this class
 
         reach = self.window_speed * horizon * dt
         if reach != self._reach:

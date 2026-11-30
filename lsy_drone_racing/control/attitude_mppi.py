@@ -903,7 +903,7 @@ class AttitudeMPPI(Controller):
             return
 
         # Reference path from high level planner
-        _, ref_path = self._tracker.reference.sample(num_samples=200)
+        _, ref_path = self._tracker.reference.sample_u(num_samples=200)
         draw_line(sim, ref_path, rgba=(0.0, 1.0, 0.0, 1.0))
 
         # Window of the path in which the rollouts' progress and distance are measured

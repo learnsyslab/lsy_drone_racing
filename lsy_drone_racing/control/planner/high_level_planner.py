@@ -52,9 +52,6 @@ class SplinePlanner:
         # extra waypoints need to be fully rebuild
         self._current_reference = self._current_reference.without_extras()
 
-    def _avoid_collisions(self, obs: ObservationDict):
-        self._ca_strat.avoid_collisions(obs, self._current_reference)
-
     def plan(self, obs: ObservationDict) -> tuple[ProgressReference, bool]:
         """Plan a path through course from given observations."""
         gates_pos, gates_normals = gate_poses_in_sequence(obs)

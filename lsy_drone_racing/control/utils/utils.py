@@ -1,13 +1,19 @@
+"""Helpers shared by the planners and controllers.
+
+Gate poses in the order they are passed, and the collision sizes of the drone, the obstacle poles
+and the gate frames. The sizes are read from the MuJoCo models, so they stay consistent with the
+simulation.
+"""
+
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import NamedTuple
 
 import crazyflow
-import numpy as np
 from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation as R
 
-from lsy_drone_racing.control.utils.types import ObservationDict, State
+from lsy_drone_racing.control.utils.types import ObservationDict
 
 
 def gate_poses_in_sequence(obs: ObservationDict) -> tuple[NDArray, NDArray]:
@@ -17,28 +23,6 @@ def gate_poses_in_sequence(obs: ObservationDict) -> tuple[NDArray, NDArray]:
     gates_normals *= obs["gate_sequence_direction"][:, None]
 
     return gates_pos, gates_normals
-
-
-def obs_to_state(obs: ObservationDict) -> State:
-    pos = obs["pos"]
-    vel = obs["vel"]
-    rpy = R.from_quat(obs["quat"]).as_euler("xyz")
-
-    # ang_vel = #TODO
-
-    state = np.concat([pos, rpy, vel], axis=-1).reshape(-1)
-
-    return state
-
-
-def obs_to_gate_state(obs: ObservationDict):
-
-    gates_pos = obs["gates_pos"]
-    gates_rpy = R.from_quat(obs["gates_quat"]).as_euler("xyz")
-
-    state = np.concat([gates_pos, gates_rpy], axis=-1).reshape(-1)
-
-    return state
 
 
 def drone_collision_radius(drone: str) -> float:

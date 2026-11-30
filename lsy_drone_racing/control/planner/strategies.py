@@ -83,7 +83,7 @@ def gate_collisions(
         gates_pos: (G, 3) gate centers.
         gates_quat: (G, 4) gate orientations as (x, y, z, w) quaternions.
         gate: Frame geometry of the gates.
-        clearance: Minimum distance to the frame (drone radius + margin).
+        clearance: Distance below which a sample collides.
         margin: Distance by which colliding samples are pushed beyond the clearance.
 
     Returns:
@@ -132,10 +132,11 @@ def frame_collisions(
     ring = np.abs(yz).max(axis=1)  # the frame is square, so its rings are max-norm circles
     hits = (np.abs(x) < thickness) & (inner < ring) & (ring < outer)
 
-    into_opening = np.clip(yz, -(inner - margin), inner - margin) - yz
+    # compute all possible pushing directions
+    into_opening = np.clip(yz, -(inner - margin), inner - margin) - yz  # (2, )
     dominant = np.eye(2)[np.abs(yz).argmax(axis=1)]  # moving the larger coordinate leaves it
     past_edge = dominant * (np.sign(yz) * (outer + margin) - yz)
-    off_plane = np.where(x >= 0, 1.0, -1.0) * (thickness + margin) - x
+    off_plane = np.where(x >= 0, 1.0, -1.0) * (thickness + margin) - x  # (1, )
 
     zero = np.zeros_like(x)
     candidates = np.stack(  # (N, 3 candidates, 3)
@@ -146,9 +147,12 @@ def frame_collisions(
         ],
         axis=1,
     )
+
     length = la.norm(candidates, axis=-1)  # (N, 3)
     crossing = crosses_plane(x, hits)
-    length[crossing, 2] = np.inf
+    length[crossing, 2] = np.inf  # plane crosses are only pushed in yz
+
+    # assign shortest push
     best = candidates[np.arange(len(x)), length.argmin(axis=1)]
     push = np.where(hits[:, None], best, 0.0)
 
@@ -268,19 +272,20 @@ class CollisionAvoidanceStrategy:
         Returns ref unchanged if nothing collides.
         """
         deepest = deepest_points(collisions.depth)  # (N, K)
-        idx = np.flatnonzero(deepest.any(axis=1))[:max_pushes]
+        idx = np.flatnonzero(deepest.any(axis=1))[:max_pushes]  # choose points to push
         if idx.size == 0:
             return ref
 
+        # apply precomputed push
         selected = deepest[idx, :, None]  # (P, K, 1)
         p = pos[idx] + np.sum(np.where(selected, collisions.push[idx], 0.0), axis=1)
         v, a = tangent[idx], ref(s[idx], nu=2)
 
-        # a path crossing a gate's plane is turned to cross it straight, like through a gate:
-        # crossing obliquely, it would stay close to the frame along a long stretch of the plane
+        # push crossing paths to cross in gate normal direction (in path orientation)
+        # encourages that neighbouring points do not collide with gate after pushing.
         direction = np.sum(np.where(selected, collisions.direction[idx], 0.0), axis=1)
         straight = la.norm(direction, axis=1) > 0
-        side = np.sign(np.sum(v * direction, axis=1, keepdims=True))
+        side = np.sign(np.sum(v * direction, axis=1, keepdims=True))  # cross in path direction
         v = np.where(straight[:, None], side * direction, v)
         a = np.where(straight[:, None], 0.0, a)
 
