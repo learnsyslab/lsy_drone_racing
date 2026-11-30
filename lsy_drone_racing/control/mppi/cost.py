@@ -28,6 +28,7 @@ def trajectory_cost(
     target_gate: Array,
     path_window: Array,
     obstacles_pos: Array,
+    obstacles_inflation: Array,
     sigma: Array,
     cc: dict,
     cw: dict,
@@ -46,6 +47,8 @@ def trajectory_cost(
             `progress_cost`.
         obstacles_pos: Obstacle positions with shape (n_obstacles, 3). Obstacles are vertical
             poles, so only the x and y coordinates are used.
+        obstacles_inflation: Extra radius in meters per obstacle with shape (n_obstacles,): the
+            largest offset of an obstacle whose true position is not revealed yet, 0 once it is.
         sigma: Standard deviation of the control input with shape (4,).
         cc: Cost constants, see `COST_CONSTANTS`.
         cw: Cost weights, see `COST_WEIGHTS`.
@@ -71,12 +74,7 @@ def trajectory_cost(
     contouring = contouring_cost(path_dist_sq, cc, w)
     gate_cost = gate_frame_cost(pos, gates, cc, w)
     miss_cost = gate_miss_cost(pos, target_gate, cc)
-
-    # Cost for coming close to an obstacle: tube around each pole, checked in the x-y plane
-    obstacle_xy_distance = jnp.linalg.norm(pos[:, None, :2] - obstacles_pos[None, :, :2], axis=-1)
-    # 0 outside the tube radius, rising to 1 at the pole's axis
-    tube_penetration = jnp.maximum(1 - obstacle_xy_distance / cc["obstacle_radius"], 0)
-    obstacle_cost = jnp.sum(w[:, None] * tube_penetration**2)
+    obstacles_cost = obstacle_cost(pos, obstacles_pos, obstacles_inflation, cc, w)
 
     return (
         cw["progress_weight"] * progress
@@ -84,7 +82,7 @@ def trajectory_cost(
         + cw["smoothness_weight"] * smoothness_cost
         + cw["gate_weight"] * gate_cost
         + cw["gate_miss_weight"] * miss_cost
-        + cw["obstacle_weight"] * obstacle_cost
+        + cw["obstacle_weight"] * obstacles_cost
     )
 
 
@@ -186,6 +184,37 @@ def gate_miss_cost(pos: Array, target_gate: Array, cc: dict) -> Array:
 
     miss = forward & (in_plane > opening) & (in_plane < cc["gate_miss_radius"])
     return valid * jnp.any(miss)
+
+
+def obstacle_cost(
+    pos: Array, obstacles_pos: Array, obstacles_inflation: Array, cc: dict, w: Array
+) -> Array:
+    """Cost of coming close to an obstacle, for every obstacle.
+
+    Obstacles are vertical poles, so the distance is checked in the x-y plane. Around each pole is
+    a penalty tube of radius obstacle_radius. An unrevealed pole can be anywhere within its
+    inflation around the observed nominal position, so the tube is measured from the edge of that
+    disk. The cost of a state is 0 outside the tube and rises quadratically to 1 at the disk's edge,
+    and further inside it.
+
+    Args:
+        pos: Positions of the rollout with shape (H + 1, 3).
+        obstacles_pos: Observed obstacle positions with shape (n_obstacles, 3).
+        obstacles_inflation: Extra radius in meters per obstacle with shape (n_obstacles,): the
+            largest offset of an obstacle whose true position is not revealed yet, 0 once it is.
+        cc: Cost constants, see `COST_CONSTANTS`.
+        w: Weight of every state's running costs with shape (H + 1,).
+
+    Returns:
+        The scalar cost.
+    """
+    obstacle_xy_distance = jnp.linalg.norm(pos[:, None, :2] - obstacles_pos[None, :, :2], axis=-1)
+    clearance = obstacle_xy_distance - 0.5 * obstacles_inflation[None, :]
+    # 0 outside the tube radius, rising to 1 at the disk's edge (and beyond, inside it)
+    tube_penetration = jnp.maximum(
+        1 - clearance / (cc["obstacle_contact"] + cc["obstacle_margin"]), 0
+    )
+    return jnp.sum(w[:, None] * tube_penetration**2)
 
 
 def _gate_frame_coordinates(offset: Array, normal: Array) -> tuple[Array, Array]:

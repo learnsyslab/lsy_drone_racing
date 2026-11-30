@@ -9,7 +9,6 @@ VARIANTS = {
     "default": {},
     # The features of the defaults, one at a time switched off
     "no_discount": {"discount_tau": 0.0},
-    "no_dist": {"dist_alpha": 0.0},
     # More samples, for a GPU (`JAX_PLATFORMS=cuda,cpu`); 1024 fit into 20 ms on a CPU
     "samples_4k": {"n_samples": 4096},
 }

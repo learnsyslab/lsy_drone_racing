@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import crazyflow
+import numpy as np
 from numpy.typing import NDArray
 from scipy.spatial.transform import Rotation as R
 
@@ -59,3 +60,23 @@ def gate_geometry() -> GateGeometry:
     center_z = float(geom.get("pos").split()[2])
     half_depth, outer, half_height = (float(v) for v in geom.get("size").split())
     return GateGeometry(inner=center_z - half_height, outer=outer, half_depth=half_depth)
+
+
+def obstacle_position_uncertainty(config: dict) -> float:
+    """Largest horizontal offset of an obstacle from its nominal position.
+
+    Until an obstacle is within sensor range, only its nominal position is observed. The true one
+    can be anywhere within the randomization bounds around it.
+
+    Args:
+        config: The race configuration.
+
+    Returns:
+        The offset in meters, 0 if the obstacle positions are not randomized.
+    """
+    randomization = (config.env.get("randomizations") or {}).get("obstacle_pos")
+    if randomization is None:
+        return 0.0
+    kwargs = randomization["kwargs"]
+    bound = np.maximum(np.abs(kwargs["minval"]), np.abs(kwargs["maxval"]))
+    return float(np.linalg.norm(bound[:2]))
