@@ -1,4 +1,4 @@
-"""Building blocks of the MPPI controller in `control/attitude_mppi.py`.
+"""Building blocks of the MPPI controller.
 
 - `dynamics`: the prediction model and the rollout of an action sequence.
 - `sampling`: samplers of action sequences around the nominal one.

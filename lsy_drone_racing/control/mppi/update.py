@@ -1,8 +1,7 @@
 """The MPPI update: weight sampled action sequences by their cost and average them.
 
 The update is independent of the task and the model: the sampler, the rollout and the cost are
-passed in as functions (see `SampleFunction`, `RolloutFunction` and `CostFunction` in
-`control/utils/types.py`). The softmin temperature is adapted every step so that the weights reach
+passed in as functions. The softmin temperature is adapted every step so that the weights reach
 a target effective sample size (`adaptive_lambda`).
 """
 

@@ -17,9 +17,9 @@ def gaussian_samples(
     noise = jax.random.normal(key, (n_samples, *U_nom.shape), dtype=jnp.float32)
     samples = jnp.clip(U_nom + sigma * noise, lo, hi)
 
-    return with_anchor_samples(samples, U_nom, U_hover)
+    return with_anchor(samples, U_nom, U_hover)
 
 
-def with_anchor_samples(samples: Array, U_nom: Array, U_hover: Array) -> Array:
+def with_anchor(samples: Array, U_nom: Array, U_hover: Array) -> Array:
     """Replace the first samples with the nominal and the hover sequence."""
     return samples.at[0].set(U_nom).at[1].set(U_hover)

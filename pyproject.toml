@@ -28,6 +28,7 @@ dependencies = [
     "toml >= 0.10.2",
     "gymnasium[array-api] >= 1.2.0",
     "ml-collections >= 1.0",
+    "omegaconf >= 2.3",
     "packaging >= 24.0",
     "crazyflow >= 0.4",
     "mujoco>=3.3.0,<3.11.0", # unlock the mujoco version when gymnasium side is repaired

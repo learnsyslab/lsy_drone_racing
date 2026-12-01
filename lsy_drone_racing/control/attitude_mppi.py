@@ -2,10 +2,11 @@
 
 The controller plans over the fitted second-order `so_rpy_rotor_drag` dynamics model, i.e. `so_rpy`
 with a first-order lag on the collective thrust and a linear body-frame drag. At each step it
-samples perturbed control sequences around a nominal sequence, simulates them in parallel, and
-updates the nominal sequence with a cost-weighted average of the perturbations.
+samples perturbed action sequences around a nominal sequence, simulates them in parallel, and
+updates the nominal sequence with a cost-weighted average of the perturbations. Its parameters are
+loaded from a config file and can be overridden per race config.
 
-State and input conventions follow `attitude_mpc.py`, with the thrust state appended:
+State and input conventions follow the attitude MPC controller, with the thrust state appended:
 
     x = [pos(3), rpy(3), vel(3), drpy(3), thrust(1)]  (thrust is the lagged collective thrust in N)
     u = [roll, pitch, yaw, thrust]  (thrust is the commanded total collective thrust in N)
@@ -25,7 +26,8 @@ from scipy.spatial.transform import Rotation as R
 
 from lsy_drone_racing.control import Controller
 from lsy_drone_racing.control.mid_level.path_tracker import PathTracker
-from lsy_drone_racing.control.mppi.cost import trajectory_cost
+from lsy_drone_racing.control.mppi.config import MPPIConfig, load_mppi_config
+from lsy_drone_racing.control.mppi.cost import CostGeometry, trajectory_cost
 from lsy_drone_racing.control.mppi.dynamics import action_limits, discretize, hover_thrust, rollout
 from lsy_drone_racing.control.mppi.sampling import gaussian_samples
 from lsy_drone_racing.control.mppi.update import mppi_update
@@ -47,7 +49,7 @@ if TYPE_CHECKING:
 
 
 class StepInfo(NamedTuple):
-    """What `mppi_step` returns besides the action sequence, for logging and visualization.
+    """What one MPPI step returns besides the action sequence, for logging and visualization.
 
     Only small values: everything returned is copied off the device every step, so the full
     rollouts stay inside the jitted step.
@@ -56,52 +58,6 @@ class StepInfo(NamedTuple):
     ess: Array  # effective sample size of the update
     lam: Array  # softmin temperature chosen for the update
     preview: RolloutPreview | None  # rollouts to draw, None when not rendering
-
-
-COST_CONSTANTS = {
-    "deviation_tolerance": 0.13,  # Tolerance in meters for a deviation from the reference
-    "contouring_tolerance": 0.13,  # Tolerance in meters for the distance to the path
-    "velocity_tolerance": 0.5,  # Tolerance in m/s for flying faster than the reference speed
-    "smoothness_tolerance": 0.3,  # Tolerance for control smoothness in multiples of sigma
-    # Largest distance in meters from a gate's center at which crossing its plane counts as a
-    # miss; further away the plane is crossed elsewhere on the track, not at the gate
-    "gate_miss_radius": 1.0,
-    # Window of the reference path in which a rollout's progress is measured, around the drone's
-    # progress. Its ends are given in multiples of the reach, the distance a rollout covers at
-    # progress_max_speed over the horizon; the window is sampled every progress_ds meters
-    "progress_behind": 0.1,
-    "progress_ahead": 1.0,
-    "progress_ds": 0.05,
-    # Progress is tracked state by state along a rollout, so that it cannot jump to a later part
-    # of the path that passes close by: from one state to the next it may advance by at most
-    # progress_max_speed * dt and go back by at most progress_back meters
-    "progress_max_speed": 10.0,
-    "progress_back": 0.1,
-    "obstacle_margin": 0.03,
-    # percentage of how much of the possible inflation due to randomization we want to apply
-    "obstacle_inflation": 0.5,
-}
-
-COST_WEIGHTS = {
-    "progress_weight": 30.0,  # Reward per meter of progress along the path, see `progress_cost`
-    "contouring_weight": 0.4,  # Weight for the distance to the path, see `contouring_cost`
-    "smoothness_weight": 0.01,  # Weight for control smoothness
-    "gate_weight": 20.0,  # Weight for states inside a gate's frame
-    "gate_miss_weight": 300.0,  # Weight for missing the next gate, see `gate_miss_cost`
-    "obstacle_weight": 100.0,  # Weight for coming close to an obstacle
-}
-
-DEFAULT_PARAMS = {
-    "horizon": 30,  # planning steps, 0.6 s at 50 Hz
-    "n_samples": 1024,  # sampled control sequences per step
-    "sigma": [0.9, 0.9, 0.0, 0.3],  # noise std: roll, pitch, yaw (rad), thrust (N)
-    "target_ess": 0.05,  # fraction of samples that should effectively contribute to the update
-    "rng_seed": 0,  # seed of the sampling noise
-    # Time constant in seconds of an exponential discount of the running costs, 0 for none. The
-    # spread of the rollouts grows with time, so undiscounted far-future costs dominate the cost
-    # differences between samples and drown the near-term terms that decide the next gate
-    "discount_tau": 0.3,
-}
 
 
 def mppi_step(
@@ -118,16 +74,17 @@ def mppi_step(
     sample_fn: SampleFunction,
     params: dict,
     grid: dict,
-    cc: dict,
-    cw: dict,
+    cfg: MPPIConfig,
+    cg: CostGeometry,
+    max_steps: Array,
     sigma: Array,
     target_ess: float,
     render: bool,
 ) -> tuple[Array, StepInfo]:
-    """One MPPI step of the controller, jitted as a whole in `AttitudeMPPI.__init__`.
+    """One MPPI step of the controller, meant to be jitted as a whole.
 
-    Binds the step's data into the cost and the rollout, runs the generic `mppi_update`, and, when
-    rendering, selects the rollouts to draw. The arguments before `*` change every step. Those
+    Binds the step's data into the cost and the rollout, runs the MPPI update, and, when rendering,
+    selects the rollouts to draw. The arguments before `*` change every step. Those
     after it are fixed for the controller's lifetime and bound with `functools.partial` before
     jitting, so they are compile-time constants: changing one requires a new jitted step.
 
@@ -140,13 +97,14 @@ def mppi_step(
         target_gate: The next gate of the race with shape (7,), see `gate_miss_cost`.
         path_window: The reference path around the drone's progress with shape (P, 4).
         obstacles_pos: Obstacle positions with shape (n_obstacles, 3).
-        obstacles_inflation: Extra radius in meters of every obstacle with shape (n_obstacles,),
-            for the uncertainty of an unrevealed position.
+        obstacles_inflation: Largest offset in meters of every obstacle from its observed position
+            with shape (n_obstacles,), 0 once its true position is revealed.
         sample_fn: Sampler of the action sequences, see `SampleFunction`.
         params: Drone parameters of the prediction model.
         grid: Time grid of the horizon: `dts`, `w` and `disc`, see `discretize`.
-        cc: Cost constants, see `COST_CONSTANTS`.
-        cw: Cost weights, see `COST_WEIGHTS`.
+        cfg: Parameters of the controller, for the cost and the progress tracking.
+        cg: Sizes of the drone, the gates and the obstacles, see `CostGeometry`.
+        max_steps: Largest progress in meters of a rollout from one state to the next.
         sigma: Per-channel noise standard deviation with shape (4,), for the smoothness cost.
         target_ess: Desired effective sample size as a fraction of the number of samples.
         render: Whether to select the rollouts to draw (static).
@@ -164,9 +122,11 @@ def mppi_step(
         obstacles_pos=obstacles_pos,
         obstacles_inflation=obstacles_inflation,
         sigma=sigma,
-        cc=cc,
-        cw=cw,
+        cc=cfg.costs,
+        cg=cg,
         w=grid["w"],
+        max_steps=max_steps,
+        progress_behind=cfg.planner.progress_behind,
     )
     rollout_fn = partial(rollout, params=params, dts=grid["dts"], disc=grid["disc"])
 
@@ -195,81 +155,65 @@ class AttitudeMPPI(Controller):
             config: The race configuration.
         """
         super().__init__(obs, info, config)
-        # Tunables, overridable through `config.controller.mppi` (used by the benchmark harness)
-        overrides = dict(config.controller.get("mppi", {}))
-        p = {**DEFAULT_PARAMS, **{k: v for k, v in overrides.items() if k in DEFAULT_PARAMS}}
-        unknown = set(overrides) - set(DEFAULT_PARAMS) - {"cost_constants", "cost_weights"}
-        if unknown:
-            raise ValueError(f"Unknown MPPI parameters: {sorted(unknown)}")
-        self._p = p
-        gate = gate_geometry()
-        geometry = {
-            "gate_inner": gate.inner,
-            "gate_outer": gate.outer,
-            "gate_half_depth": gate.half_depth,
-            "drone_radius": drone_collision_radius(config.sim.drone),
-        }
-        self._cc = {**COST_CONSTANTS, **geometry, **dict(overrides.get("cost_constants", {}))}
-        self._cw = {**COST_WEIGHTS, **dict(overrides.get("cost_weights", {}))}
 
-        self._freq = config.env.freq
-        self._dt = 1 / self._freq
-        self._horizon = int(p["horizon"])  # number of planning steps
-
-        self._n_samples = int(p["n_samples"])  # sampled control sequences per step
-        self._sigma = jnp.asarray(p["sigma"], dtype=jnp.float32)  # noise std: r, p, y, thrust
-        # fraction of samples that should effectively contribute to the update
-        self._target_ess = float(p["target_ess"])
-
-        self._cc["progress_max_step"] = self._cc["progress_max_speed"] * self._dt
-        self._cc["obstacle_contact"] = drone_collision_radius(config.sim.drone) + obstacle_radius()
-        self._dts = np.full(self._horizon, self._dt, dtype=np.float32)
-
-        # Running costs further ahead weigh less, see `discount_tau`
-        w = np.ones(self._horizon + 1)
-        if p["discount_tau"] > 0:
-            w = np.exp(-self._dt * np.arange(self._horizon + 1) / p["discount_tau"])
-
-        self._grid = {
-            "dts": jnp.asarray(self._dts),
-            "w": jnp.asarray(w, dtype=jnp.float32),
-            "disc": None,  # set below, once the drone parameters are loaded
-        }
-
+        cfg = self._cfg = load_mppi_config(overrides=config.controller.get("mppi", {}))
         self._params = load_params(Dynamics.so_rpy_rotor_drag, config.sim.drone)
-        self._grid["disc"] = discretize(self._params, self._dts)
-        self._grid = jax.device_put(self._grid)
 
+        self._freq: float = config.env.freq
+        self._dt: float = 1.0 / self._freq
+
+        self._key = jax.random.key(cfg.rng_seed)
+        # Warm start: hold hover thrust with level attitude
         self._U_hover = jnp.tile(
-            jnp.array([0.0, 0.0, 0.0, hover_thrust(self._params)]), (self._horizon, 1)
+            jnp.array([0.0, 0.0, 0.0, hover_thrust(self._params)]), (cfg.horizon, 1)
         )
+        self._U_nom = self._U_hover
+        self._u_prev = self._U_nom[0]
+        # The thrust is not observed, so it is estimated by passing the commands through the lag
+        self._thrust = 0.0
+        self._thrust_dyn_coef = float(self._params["thrust_dyn_coef"])
 
-        # The path from the high level planner and the drone's progress on it; the path window
-        # around the progress reaches as far as a rollout can get at progress_max_speed
+        self._finished = False
+
         self._tracker = PathTracker(
             SplinePlanner(obs, config),
-            window_speed=self._cc["progress_max_speed"],
-            window_behind=self._cc["progress_behind"],
-            window_ahead=self._cc["progress_ahead"],
-            window_ds=self._cc["progress_ds"],
-        )
-
-        self._visualizer = Visualizer(
-            config.sim,
-            gate,
-            self._cc["obstacle_contact"] + self._cc["obstacle_margin"],
-            self._tracker,
+            window_speed=cfg.planner.progress_max_speed,
+            window_behind=cfg.planner.progress_behind,
+            window_ahead=cfg.planner.progress_ahead,
+            window_ds=cfg.planner.progress_ds,
         )
 
         # Largest offset of an obstacle from its nominal position, by which the obstacle cost
         # inflates every obstacle whose true position is not revealed yet
         self._obstacle_uncertainty = obstacle_position_uncertainty(config)
 
+        # Running costs further ahead weigh less, see `discount_tau`
+        w = np.ones(cfg.horizon + 1)
+        if cfg.costs.discount_tau > 0:
+            w = np.exp(-self._dt * np.arange(cfg.horizon + 1) / cfg.costs.discount_tau)
+
+        dts = np.full(cfg.horizon, self._dt, dtype=np.float32)
+        self._grid = jax.device_put(
+            {
+                "dts": jnp.asarray(dts),
+                "w": jnp.asarray(w, dtype=jnp.float32),
+                "disc": discretize(self._params, dts),
+            }
+        )
+
+        drone_radius = drone_collision_radius(config.sim.drone)
+        cost_geometry = CostGeometry(
+            drone_radius=drone_radius,
+            gate=gate_geometry(),
+            obstacle_contact=drone_radius + obstacle_radius(),
+        )
+        sigma = jnp.asarray(cfg.sigma, dtype=jnp.float32)  # noise std: r, p, y, thrust
         lo, hi = action_limits(self._params)
+
         self._sample_fn = partial(
             gaussian_samples,
-            sigma=self._sigma,
-            n_samples=self._n_samples,
+            sigma=sigma,
+            n_samples=cfg.n_samples,
             lo=lo,
             hi=hi,
             U_hover=self._U_hover,
@@ -280,31 +224,29 @@ class AttitudeMPPI(Controller):
                 sample_fn=self._sample_fn,
                 params=self._params,
                 grid=self._grid,
-                cc=self._cc,
-                cw=self._cw,
-                sigma=self._sigma,
-                target_ess=self._target_ess,
+                cfg=self._cfg,
+                cg=cost_geometry,
+                max_steps=cfg.planner.progress_max_speed * self._dt,
+                sigma=sigma,
+                target_ess=cfg.target_ess,
                 render=config.sim.render,
             )
         )
-
-        self._key = jax.random.key(int(p["rng_seed"]))
-        # Warm start: hold hover thrust with level attitude
-        self._U_nom = self._U_hover
-        self._u_prev = self._U_nom[0]
-        # The thrust is not observed, so it is estimated by passing the commands through the lag
-        self._thrust = 0.0
-        self.thrust_dyn_coef = float(self._params["thrust_dyn_coef"])
-
-        self._finished = False
 
         # DEBUGGING INFO
         self._ess = float("nan")
         self._step_ms = []  # wall time of every MPPI update, for benchmarking
         self._lam = float("nan")  # softmin temperature, adapted every step to reach the target ESS
 
+        self._visualizer = Visualizer(
+            config.sim,
+            cost_geometry.gate,
+            cost_geometry.obstacle_contact + cfg.costs.obstacle_margin,
+            self._tracker,
+        )
+
         # Initialize tracking
-        self._tracker.update(obs, self._horizon, self._dt)
+        self._tracker.update(obs, cfg.horizon, self._dt)
 
         # Warm-up call so the jit compilation happens here and not in the first control step
         jax.block_until_ready(self._run_step(self._key, obs))
@@ -321,7 +263,7 @@ class AttitudeMPPI(Controller):
         Returns:
             The command [roll, pitch, yaw, thrust] as a numpy array.
         """
-        self._tracker.update(obs, self._horizon, self._dt)
+        self._tracker.update(obs, self._cfg.horizon, self._dt)
         if self._tracker.progress >= self._tracker.reference.length:
             self._finished = True
 
@@ -333,7 +275,7 @@ class AttitudeMPPI(Controller):
         self._U_nom = jnp.vstack((U_new[1:], U_new[-1:]))
         action = np.asarray(U_new[0], dtype=np.float32)
 
-        self._thrust += self.thrust_dyn_coef * (action[3] - self._thrust) * self._dt
+        self._thrust += self._thrust_dyn_coef * (action[3] - self._thrust) * self._dt
 
         self._visualizer.update(obs, step_info.preview)
 
@@ -355,7 +297,7 @@ class AttitudeMPPI(Controller):
         truncated: bool,
         info: dict,
     ) -> bool:
-        """Increment the tick counter.
+        """Check whether the controller is done: the path's end is reached or all gates passed.
 
         Returns:
             True if the controller is finished, False otherwise.
@@ -378,7 +320,7 @@ class AttitudeMPPI(Controller):
         self._thrust = 0.0
 
     def _run_step(self, key: Array, obs: ObservationDict) -> tuple[Array, StepInfo]:
-        """Wrapper for calling jitted step from new observations."""
+        """Run one jitted MPPI step with the per-step data taken from the observation."""
         return self._step(
             key=key,
             x0=self._state(obs),
