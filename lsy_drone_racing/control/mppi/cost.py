@@ -236,6 +236,15 @@ def obstacle_cost(
     return jnp.sum(w[:, None] * tube_penetration**2)
 
 
+def discount_weights(dts: Array, tau: float) -> Array:
+    """Weight of every state's running costs, exp(-t / tau) at the state's time, shape (H + 1,).
+
+    tau = 0 disables the discount (all weights 1).
+    """
+    t = jnp.concatenate((jnp.zeros(1), jnp.cumsum(dts)))
+    return jnp.exp(-t / tau) if tau > 0 else jnp.ones_like(t)
+
+
 def _gate_frame_coordinates(offset: Array, normal: Array) -> tuple[Array, Array]:
     """Split offsets from a gate's center into the distance to its plane and the in-plane offset.
 

@@ -5,12 +5,29 @@ disturbances. The gap to the real drone (or to the simulator's own model) is onl
 re-planning from the measured state every control step.
 """
 
+from typing import NamedTuple
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 from crazyflow.dynamics.so_rpy_rotor_drag.dynamics import dynamics_euler
 from jax import Array
 from numpy.typing import NDArray
+
+
+class Discretization(NamedTuple):
+    """Exact zero-order-hold discretization of the attitude and thrust dynamics, per step."""
+
+    Ad: Array  # (H, 3, 2, 2)
+    Bd: Array  # (H, 3, 2)
+    thrust_gain: Array  # (H,)
+
+
+class TimeGrid(NamedTuple):
+    """Step lengths of the horizon and the model's discretization for each step."""
+
+    dts: Array  # (H,)
+    disc: Discretization
 
 
 def state_derivative(x: Array, u: Array, params: dict) -> Array:
@@ -46,7 +63,7 @@ def state_derivative(x: Array, u: Array, params: dict) -> Array:
     )
 
 
-def discretize(params: dict, dts: NDArray) -> dict:
+def discretize(params: dict, dts: NDArray) -> Discretization:
     """Exact zero-order-hold discretization of the linear attitude and thrust dynamics.
 
     Every attitude axis is the linear system
@@ -79,14 +96,15 @@ def discretize(params: dict, dts: NDArray) -> dict:
             E = expm(M * dt)
             Ad[i, axis], Bd[i, axis] = E[:2, :2], E[:2, 2]
     thrust_gain = 1 - np.exp(-float(params["thrust_dyn_coef"]) * np.asarray(dts))
-    return {
-        "Ad": jnp.asarray(Ad, dtype=jnp.float32),
-        "Bd": jnp.asarray(Bd, dtype=jnp.float32),
-        "thrust_gain": jnp.asarray(thrust_gain, dtype=jnp.float32),
-    }
+
+    return Discretization(
+        Ad=jnp.asarray(Ad, dtype=jnp.float32),
+        Bd=jnp.asarray(Bd, dtype=jnp.float32),
+        thrust_gain=jnp.asarray(thrust_gain, dtype=jnp.float32),
+    )
 
 
-def dynamics_step(x: Array, u: Array, params: dict, dt: Array, step_disc: dict) -> Array:
+def dynamics_step(x: Array, u: Array, params: dict, dt: Array, step_disc: Discretization) -> Array:
     """Advance the so_rpy_rotor_drag model by one time step.
 
     The input is held constant over the step (zero-order hold), as the environment applies it.
@@ -121,9 +139,9 @@ def dynamics_step(x: Array, u: Array, params: dict, dt: Array, step_disc: dict) 
 
     pos, rpy, vel, drpy, thrust = jnp.split(x, [3, 6, 9, 12])
     att = jnp.stack((rpy, drpy), axis=-1)  # (3, 2): angle and rate per axis
-    att_next = jnp.einsum("aij,aj->ai", step_disc["Ad"], att) + step_disc["Bd"] * u[:3, None]
+    att_next = jnp.einsum("aij,aj->ai", step_disc.Ad, att) + step_disc.Bd * u[:3, None]
 
-    thrust_next = thrust + step_disc["thrust_gain"] * (u[3] - thrust)
+    thrust_next = thrust + step_disc.thrust_gain * (u[3] - thrust)
     acc0 = acc(x)
     # Acceleration at the end of the step. The end velocity is only predicted by Euler: it enters
     # the acceleration only through the small drag term, while attitude and thrust are exact
@@ -135,7 +153,7 @@ def dynamics_step(x: Array, u: Array, params: dict, dt: Array, step_disc: dict) 
     return jnp.concatenate((pos_next, att_next[:, 0], vel_next, att_next[:, 1], thrust_next))
 
 
-def rollout(x0: Array, U: Array, params: dict, dts: Array, disc: dict) -> Array:
+def rollout(x0: Array, U: Array, params: dict, dts: Array, disc: Discretization) -> Array:
     """Simulate a control sequence starting from x0.
 
     Args:

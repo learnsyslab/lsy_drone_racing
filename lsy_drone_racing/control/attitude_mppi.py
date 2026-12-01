@@ -27,8 +27,14 @@ from scipy.spatial.transform import Rotation as R
 from lsy_drone_racing.control import Controller
 from lsy_drone_racing.control.mid_level.path_tracker import PathTracker
 from lsy_drone_racing.control.mppi.config import MPPIConfig, load_mppi_config
-from lsy_drone_racing.control.mppi.cost import CostGeometry, trajectory_cost
-from lsy_drone_racing.control.mppi.dynamics import action_limits, discretize, hover_thrust, rollout
+from lsy_drone_racing.control.mppi.cost import CostGeometry, discount_weights, trajectory_cost
+from lsy_drone_racing.control.mppi.dynamics import (
+    TimeGrid,
+    action_limits,
+    discretize,
+    hover_thrust,
+    rollout,
+)
 from lsy_drone_racing.control.mppi.sampling import gaussian_samples
 from lsy_drone_racing.control.mppi.update import mppi_update
 from lsy_drone_racing.control.mppi.visualization import RolloutPreview, Visualizer, rollout_preview
@@ -73,7 +79,7 @@ def mppi_step(
     *,
     sample_fn: SampleFunction,
     params: dict,
-    grid: dict,
+    grid: TimeGrid,
     cfg: MPPIConfig,
     cg: CostGeometry,
     max_steps: Array,
@@ -101,7 +107,7 @@ def mppi_step(
             with shape (n_obstacles,), 0 once its true position is revealed.
         sample_fn: Sampler of the action sequences, see `SampleFunction`.
         params: Drone parameters of the prediction model.
-        grid: Time grid of the horizon: `dts`, `w` and `disc`, see `discretize`.
+        grid: Time grid of the horizon: the step lengths and the model's discretization per step.
         cfg: Parameters of the controller, for the cost and the progress tracking.
         cg: Sizes of the drone, the gates and the obstacles, see `CostGeometry`.
         max_steps: Largest progress in meters of a rollout from one state to the next.
@@ -124,11 +130,11 @@ def mppi_step(
         sigma=sigma,
         cc=cfg.costs,
         cg=cg,
-        w=grid["w"],
+        w=discount_weights(grid.dts, cfg.costs.discount_tau),
         max_steps=max_steps,
         progress_behind=cfg.planner.progress_behind,
     )
-    rollout_fn = partial(rollout, params=params, dts=grid["dts"], disc=grid["disc"])
+    rollout_fn = partial(rollout, params=params, dts=grid.dts, disc=grid.disc)
 
     U_new, info = mppi_update(
         key=key,
@@ -187,19 +193,8 @@ class AttitudeMPPI(Controller):
         # inflates every obstacle whose true position is not revealed yet
         self._obstacle_uncertainty = obstacle_position_uncertainty(config)
 
-        # Running costs further ahead weigh less, see `discount_tau`
-        w = np.ones(cfg.horizon + 1)
-        if cfg.costs.discount_tau > 0:
-            w = np.exp(-self._dt * np.arange(cfg.horizon + 1) / cfg.costs.discount_tau)
-
         dts = np.full(cfg.horizon, self._dt, dtype=np.float32)
-        self._grid = jax.device_put(
-            {
-                "dts": jnp.asarray(dts),
-                "w": jnp.asarray(w, dtype=jnp.float32),
-                "disc": discretize(self._params, dts),
-            }
-        )
+        self._grid = TimeGrid(dts=jnp.asarray(dts), disc=discretize(self._params, dts))
 
         drone_radius = drone_collision_radius(config.sim.drone)
         cost_geometry = CostGeometry(
