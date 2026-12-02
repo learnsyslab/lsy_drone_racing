@@ -72,6 +72,20 @@ class CostConfig:
 
 
 @dataclass
+class DisturbanceConfig:
+    """Online estimate of a constant disturbance acceleration, fed to the rollouts.
+
+    A low-pass filter of the gap between the observed and the predicted velocity change, see
+    `AttitudeMPPI._update_disturbance`.
+    """
+
+    alpha: float  # Filter gain per control step in (0, 1], 0 disables the estimate
+    max: float  # Limit of the estimate per axis in m/s^2
+    # Mask of the estimated axes (x, y, z); x and y add noise without a measurable bias
+    axes: tuple[float, float, float]
+
+
+@dataclass
 class MPPIConfig:
     """Parameters of the MPPI controller."""
 
@@ -82,6 +96,7 @@ class MPPIConfig:
     rng_seed: int
     costs: CostConfig
     planner: PlannerConfig
+    disturbance: DisturbanceConfig
 
 
 def load_mppi_config(

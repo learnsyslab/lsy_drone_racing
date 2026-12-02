@@ -27,3 +27,8 @@ progress_max_speed = 10.0
 progress_behind = 0.1
 progress_ahead = 1.0
 progress_ds = 0.05
+
+[disturbance]
+alpha = 0.05
+max = 3.0
+axes = [0.0, 0.0, 1.0]

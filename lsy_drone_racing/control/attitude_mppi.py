@@ -32,6 +32,7 @@ from lsy_drone_racing.control.mppi.dynamics import (
     TimeGrid,
     action_limits,
     discretize,
+    dynamics_step,
     hover_thrust,
     rollout,
 )
@@ -76,6 +77,7 @@ def mppi_step(
     path_window: Array,
     obstacles_pos: Array,
     obstacles_inflation: Array,
+    dist_acc: Array,
     *,
     sample_fn: SampleFunction,
     params: dict,
@@ -105,6 +107,8 @@ def mppi_step(
         obstacles_pos: Obstacle positions with shape (n_obstacles, 3).
         obstacles_inflation: Largest offset in meters of every obstacle from its observed position
             with shape (n_obstacles,), 0 once its true position is revealed.
+        dist_acc: Estimated disturbance acceleration in the world frame with shape (3,), zeros
+            when the estimate is disabled.
         sample_fn: Sampler of the action sequences, see `SampleFunction`.
         params: Drone parameters of the prediction model.
         grid: Time grid of the horizon: the step lengths and the model's discretization per step.
@@ -134,7 +138,7 @@ def mppi_step(
         max_steps=max_steps,
         progress_behind=cfg.planner.progress_behind,
     )
-    rollout_fn = partial(rollout, params=params, dts=grid.dts, disc=grid.disc)
+    rollout_fn = partial(rollout, params=params, dts=grid.dts, disc=grid.disc, dist_acc=dist_acc)
 
     U_new, info = mppi_update(
         key=key,
@@ -240,6 +244,19 @@ class AttitudeMPPI(Controller):
             self._tracker,
         )
 
+        # Disturbance estimate and the one-step prediction it is updated from
+        self._dist_cfg = cfg.disturbance
+        self._dist_axes = np.asarray(cfg.disturbance.axes, dtype=np.float32)
+        self._dist = np.zeros(3, dtype=np.float32)
+        self._vel_pred = None  # velocity predicted for the next observation
+        # The ground holds the drone before takeoff, which the model does not know about, so the
+        # estimate is only updated once the drone is airborne
+        self._z_takeoff = float(obs["pos"][2]) + 0.05
+        disc0 = jax.tree.map(lambda a: a[0], self._grid.disc)  # the first step's discretization
+        self._predict_vel = jax.jit(
+            lambda x, u, d: dynamics_step(x, u, self._params, self._grid.dts[0], disc0, d)[6:9]
+        )
+
         # Initialize tracking
         self._tracker.update(obs, cfg.horizon, self._dt)
 
@@ -258,6 +275,9 @@ class AttitudeMPPI(Controller):
         Returns:
             The command [roll, pitch, yaw, thrust] as a numpy array.
         """
+        # Correct the disturbance estimate with the error of the last step's prediction
+        self._update_disturbance(obs)
+
         self._tracker.update(obs, self._cfg.horizon, self._dt)
         if self._tracker.progress >= self._tracker.reference.length:
             self._finished = True
@@ -269,6 +289,13 @@ class AttitudeMPPI(Controller):
         self._u_prev = U_new[0]
         self._U_nom = jnp.vstack((U_new[1:], U_new[-1:]))
         action = np.asarray(U_new[0], dtype=np.float32)
+
+        if self._dist_cfg.alpha > 0:
+            # Prediction that the next step's `_update_disturbance` compares with the observation,
+            # from the state this step planned from (before the thrust estimate advances)
+            self._vel_pred = np.asarray(
+                self._predict_vel(self._state(obs), jnp.asarray(action), jnp.asarray(self._dist))
+            )
 
         self._thrust += self._thrust_dyn_coef * (action[3] - self._thrust) * self._dt
 
@@ -282,6 +309,27 @@ class AttitudeMPPI(Controller):
         """
 
         return action
+
+    def _update_disturbance(self, obs: ObservationDict):
+        """Low-pass filter the velocity prediction error into a constant disturbance acceleration.
+
+        This is the only correction of the nominal model (see `mppi/dynamics.py`). It absorbs
+        constant or slowly drifting errors along the estimated axes: a mass other than nominal,
+        a thrust offset between the model and the simulator or drone, battery sag. Zero-mean noise
+        averages out, and errors of the attitude response are not captured.
+        The loop over two control steps:
+        1. The end of `compute_control` predicts the velocity at the next observation from the
+           applied action, with the current estimate (`_vel_pred`).
+        2. Here, at the start of the next step, the observed velocity is compared with it.
+
+        The prediction already contains the current estimate, so its error is the part of the
+        disturbance that is not yet explained: `d += alpha * (v_obs - v_pred) / dt`.
+        """
+        if self._dist_cfg.alpha <= 0 or self._vel_pred is None or obs["pos"][2] < self._z_takeoff:
+            return
+        residual = (np.asarray(obs["vel"]) - self._vel_pred) / self._dt
+        self._dist = self._dist + self._dist_cfg.alpha * self._dist_axes * residual
+        self._dist = np.clip(self._dist, -self._dist_cfg.max, self._dist_cfg.max).astype(np.float32)
 
     def step_callback(
         self,
@@ -313,6 +361,8 @@ class AttitudeMPPI(Controller):
         self._U_nom = self._U_hover
         self._u_prev = self._U_nom[0]
         self._thrust = 0.0
+        self._dist = np.zeros(3, dtype=np.float32)
+        self._vel_pred = None
 
     def _run_step(self, key: Array, obs: ObservationDict) -> tuple[Array, StepInfo]:
         """Run one jitted MPPI step with the per-step data taken from the observation."""
@@ -329,6 +379,7 @@ class AttitudeMPPI(Controller):
                 np.where(obs["obstacles_visited"], 0.0, self._obstacle_uncertainty),
                 dtype=jnp.float32,
             ),
+            dist_acc=jnp.asarray(self._dist),
         )
 
     def _state(self, obs: ObservationDict) -> Array:
