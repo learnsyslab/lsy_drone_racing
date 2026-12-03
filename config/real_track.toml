@@ -6,7 +6,7 @@ check_drone_start_pos = false
 check_race_track = true
 real_track_objects = true
 [[deploy.drones]]
-id = 2
+id = 3
 channel = 80
 drone = "cf21B_500"
 

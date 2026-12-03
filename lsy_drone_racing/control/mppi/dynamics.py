@@ -1,8 +1,9 @@
 """Prediction model of the MPPI: crazyflow's fitted `so_rpy_rotor_drag` dynamics.
 
 The model is deterministic and nominal: no noise, the nominal mass, and none of the simulator's
-disturbances. The gap to the real drone (or to the simulator's own model) is only corrected by
-re-planning from the measured state every control step.
+disturbances. The only correction for the gap to the real drone (or to the simulator's own model)
+is `dist_acc`, a constant world-frame acceleration added to every step. It is estimated online in
+`AttitudeMPPI._update_disturbance`.
 """
 
 from typing import NamedTuple
@@ -104,7 +105,14 @@ def discretize(params: dict, dts: NDArray) -> Discretization:
     )
 
 
-def dynamics_step(x: Array, u: Array, params: dict, dt: Array, step_disc: Discretization) -> Array:
+def dynamics_step(
+    x: Array,
+    u: Array,
+    params: dict,
+    dt: Array,
+    step_disc: Discretization,
+    dist_acc: Array | None = None,
+) -> Array:
     """Advance the so_rpy_rotor_drag model by one time step.
 
     The input is held constant over the step (zero-order hold), as the environment applies it.
@@ -129,13 +137,15 @@ def dynamics_step(x: Array, u: Array, params: dict, dt: Array, step_disc: Discre
         params: Drone parameters as returned by `crazyflow.dynamics.load_params`.
         dt: Step length in seconds.
         step_disc: This step's slice of `discretize` (`Ad` (3, 2, 2), `Bd` (3, 2), `thrust_gain`).
+        dist_acc: Constant disturbance acceleration in the world frame with shape (3,), or None.
 
     Returns:
         The next state with shape (13,).
     """
 
     def acc(x: Array) -> Array:
-        return state_derivative(x, u, params)[6:9]
+        a = state_derivative(x, u, params)[6:9]
+        return a if dist_acc is None else a + dist_acc
 
     pos, rpy, vel, drpy, thrust = jnp.split(x, [3, 6, 9, 12])
     att = jnp.stack((rpy, drpy), axis=-1)  # (3, 2): angle and rate per axis
@@ -153,7 +163,14 @@ def dynamics_step(x: Array, u: Array, params: dict, dt: Array, step_disc: Discre
     return jnp.concatenate((pos_next, att_next[:, 0], vel_next, att_next[:, 1], thrust_next))
 
 
-def rollout(x0: Array, U: Array, params: dict, dts: Array, disc: Discretization) -> Array:
+def rollout(
+    x0: Array,
+    U: Array,
+    params: dict,
+    dts: Array,
+    disc: Discretization,
+    dist_acc: Array | None = None,
+) -> Array:
     """Simulate a control sequence starting from x0.
 
     Args:
@@ -162,6 +179,7 @@ def rollout(x0: Array, U: Array, params: dict, dts: Array, disc: Discretization)
         params: Drone parameters.
         dts: Step lengths with shape (H,).
         disc: Discretization of every step, see `discretize`.
+        dist_acc: Constant disturbance acceleration in the world frame with shape (3,), or None.
 
     Returns:
         The state trajectory with shape (H + 1, 13), including x0.
@@ -169,7 +187,7 @@ def rollout(x0: Array, U: Array, params: dict, dts: Array, disc: Discretization)
 
     def step_fn(x: Array, inputs: tuple) -> tuple[Array, Array]:
         u, dt, d = inputs
-        x_next = dynamics_step(x, u, params, dt, d)
+        x_next = dynamics_step(x, u, params, dt, d, dist_acc)
         return x_next, x_next
 
     _, outputs = jax.lax.scan(step_fn, x0, (U, dts, disc))
