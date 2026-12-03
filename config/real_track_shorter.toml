@@ -5,6 +5,8 @@ file = "attitude_mppi.py"
 check_drone_start_pos = false
 check_race_track = true
 real_track_objects = true
+# Refuse to fly below this battery level in percent, read before arming. 0 disables the check.
+min_battery_level = 70
 [[deploy.drones]]
 id = 2
 channel = 80
