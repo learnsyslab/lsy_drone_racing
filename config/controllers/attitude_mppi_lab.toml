@@ -1,0 +1,35 @@
+# Parameters of the MPPI controller in `lsy_drone_racing/control/attitude_mppi.py`.
+# The schema with the meaning of every parameter is `lsy_drone_racing/control/mppi/config.py`.
+# A race config can override any of them in its `[controller.mppi]` section.
+
+horizon = 30 # planning steps, 0.6 s at 50 Hz
+n_samples = 131072  # sampled action sequences per step
+sigma = [0.9, 0.9, 0.0, 0.3]  # noise std: roll, pitch, yaw (rad), thrust (N)
+target_ess = 0.01  # fraction of samples that should effectively contribute to the update
+rng_seed = 0  # seed of the sampling noise
+
+[costs]
+progress_weight = 30.0
+contouring_weight = 0.4
+smoothness_weight = 0.01
+gate_weight = 5.0
+gate_miss_weight = 300.0
+obstacle_weight = 100.0
+discount_tau = 0.3
+contouring_tolerance = 0.13
+smoothness_tolerance = 0.3
+gate_miss_radius = 1.0
+obstacle_margin = 0.05
+obstacle_inflation = 0.5
+progress_max_step_back = 0.1  # m, between consecutive rollout states
+
+[planner]
+progress_max_speed = 10.0
+progress_behind = 0.1  # fraction of the reach
+progress_ahead = 1.0  # fraction of the reach
+progress_ds = 0.05
+
+[disturbance]
+alpha = 0.05
+max = 3.0
+axes = [0.0, 0.0, 1.0]
