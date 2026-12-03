@@ -167,6 +167,15 @@ class RealRaceCoreEnv:
         self.data.reset(np.stack([self._ros_connector.est_pos[n] for n in self.drone_names]))
 
         self.drone.connect(timeout=10.0)
+        if (min_battery_level := options.get("min_battery_level", 70)) > 0:
+            vbat, level = self.drone.battery()
+            logger.info(f"{self.drone_name} battery: {level} % ({vbat:.2f} V)")
+            if level < min_battery_level:
+                raise RuntimeError(
+                    f"{self.drone_name} battery at {level} % ({vbat:.2f} V), below the "
+                    f"minimum of {min_battery_level} %. Charge or swap the battery, or lower "
+                    "deploy.min_battery_level."
+                )
         self.drone.reset(arm=True)
 
         return self.obs(), self.info()

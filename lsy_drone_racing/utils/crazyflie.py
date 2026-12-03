@@ -119,6 +119,19 @@ class Crazyflie:
             self._run(self._arm)
             self._run(self._unlock_thrust)
 
+    def battery(self, timeout: float = 2.0) -> tuple[float, int]:
+        """Read the battery state from the firmware's power management.
+
+        Read it before arming: under load the voltage sags, and so does the level computed from it.
+
+        Args:
+            timeout: Time in seconds to wait for the log sample.
+
+        Returns:
+            The battery voltage in volts and the battery level in percent.
+        """
+        return self._run(self._read_battery, timeout)
+
     def send_external_pose(self) -> None:
         """Send an external mocap pose to the Crazyflie estimator."""
         self._run(self._send_external_pose)
@@ -345,6 +358,17 @@ class Crazyflie:
         await param.set("flightmode.stabModePitch", 1)
         await param.set("flightmode.stabModeYaw", 1)
         await asyncio.sleep(0.1)
+
+    async def _read_battery(self, timeout: float) -> tuple[float, int]:
+        block = await self.cf.log().create_block()
+        await block.add_variable("pm.vbat")
+        await block.add_variable("pm.batteryLevel")
+        stream = await block.start(100)
+        try:
+            sample = await asyncio.wait_for(stream.next(), timeout=timeout)
+        finally:
+            await stream.stop()
+        return float(sample.data["pm.vbat"]), int(sample.data["pm.batteryLevel"])
 
     async def _unlock_thrust(self) -> None:
         await self._change_commander_level("low")
