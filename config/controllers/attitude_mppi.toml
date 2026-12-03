@@ -3,7 +3,7 @@
 # A race config can override any of them in its `[controller.mppi]` section.
 
 horizon = 30 # planning steps, 0.6 s at 50 Hz
-n_samples = 131072  # sampled action sequences per step
+n_samples = 1024  # sampled action sequences per step
 sigma = [0.9, 0.9, 0.0, 0.3]  # noise std: roll, pitch, yaw (rad), thrust (N)
 target_ess = 0.01  # fraction of samples that should effectively contribute to the update
 rng_seed = 0  # seed of the sampling noise
