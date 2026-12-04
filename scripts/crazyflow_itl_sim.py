@@ -1,9 +1,5 @@
 """Simulate the drones of a deploy config with crazyflow_itl.
 
-Each drone is served as a Crazyflie over UDP at udp://127.0.0.1:19850 + rank and broadcasts its pose
-on TF like the motion capture system. Set ``deploy.crazyflow_itl = true`` so that the deployment
-connects to the simulated drones.
-
 Usage:
 
     python scripts/crazyflow_itl_sim.py --config level2.toml --render
@@ -25,8 +21,6 @@ from scipy.spatial.transform import Rotation as R
 
 from lsy_drone_racing.utils import load_config
 
-ASSETS = Path(__file__).parents[1] / "lsy_drone_racing/envs/assets"
-
 
 def main(config: str = "level2.toml", render: bool = False):
     """Run the simulated drones in real time until interrupted.
@@ -36,6 +30,8 @@ def main(config: str = "level2.toml", render: bool = False):
         render: Whether to show the sim in the MuJoCo viewer.
     """
     cfg = load_config(Path(__file__).parents[1] / "config" / config)
+    if cfg.deploy.connection != "udp":
+        raise ValueError("crazyflow_itl requires deploy.connection = 'udp'")
     drones = cfg.env.track.drones
     sim = Sim(
         n_drones=len(drones),
@@ -67,14 +63,12 @@ def main(config: str = "level2.toml", render: bool = False):
 
 
 def load_track_into_sim(sim: Sim, track: ConfigDict):
-    """Add the gates and obstacles of the track to the sim as static mocap bodies.
-
-    The bodies are named gate1, ..., obstacle1, ... so that their TF frames match the motion capture
-    frames that the deploy envs read when ``real_track_objects`` is enabled.
-    """
-    gate_spec = mujoco.MjSpec.from_file(str(ASSETS / "gate.xml"))
-    obstacle_spec = mujoco.MjSpec.from_file(str(ASSETS / "obstacle.xml"))
+    """Add the gates and obstacles of the track to the sim as static mocap bodies."""
+    assets = Path(__file__).parents[1] / "lsy_drone_racing/envs/assets"
+    gate_spec = mujoco.MjSpec.from_file(str(assets / "gate.xml"))
+    obstacle_spec = mujoco.MjSpec.from_file(str(assets / "obstacle.xml"))
     frame = sim.spec.worldbody.add_frame()
+    # Names must match the Vicon tracker names
     for i, gate in enumerate(track.gates):
         body = frame.attach_body(gate_spec.body("gate"), "", str(i + 1))
         body.pos = gate["pos"]

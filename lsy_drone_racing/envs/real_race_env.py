@@ -81,7 +81,7 @@ class RealRaceCoreEnv:
         dynamics: Dynamics,
         sensor_range: float = 0.5,
         control_mode: Literal["state", "attitude"] = "state",
-        crazyflow_itl: bool = False,
+        connection: Literal["radio", "udp"] = "radio",
     ):
         """Create a deployable version of the drone racing environment.
 
@@ -95,7 +95,7 @@ class RealRaceCoreEnv:
             sensor_range: Sensor range. Determines at which distance the exact position of the
                 gates and obstacles is reveiled.
             control_mode: Control mode of the drone.
-            crazyflow_itl: Connect to a drone simulated by crazyflow_itl instead of the radio.
+            connection: Send commands to the drone via radio or via UDP.
         """
         assert rclpy.ok(), "ROS2 is not running. Please start ROS2 before creating a deploy env."
         # Static env data
@@ -122,7 +122,8 @@ class RealRaceCoreEnv:
         control_params = load_control_params("mellinger", drone_config["drone"])["core"]
         self.drone_parameters.update(pwm_min=control_params["pwm_min"])
         self.drone_parameters.update(pwm_max=control_params["pwm_max"])
-        if crazyflow_itl:  # Simulated drone served by scripts/crazyflow_itl_sim.py
+        assert connection in ["radio", "udp"], f"Invalid connection {connection}"
+        if connection == "udp":
             self.drone = Crazyflie(f"udp://127.0.0.1:{19850 + rank}", self.drone_name)
         else:
             self.drone = Crazyflie.from_radio(
@@ -404,7 +405,7 @@ class RealDroneRaceEnv(RealRaceCoreEnv, Env):
         dynamics: Dynamics,
         sensor_range: float = 0.5,
         control_mode: Literal["state", "attitude"] = "state",
-        crazyflow_itl: bool = False,
+        connection: Literal["radio", "udp"] = "radio",
     ):
         """Initialize the multi-drone environment.
 
@@ -431,7 +432,7 @@ class RealDroneRaceEnv(RealRaceCoreEnv, Env):
             sensor_range: Sensor range. Determines at which distance the exact position of the
                 gates and obstacles is reveiled.
             control_mode: Control mode of the drone.
-            crazyflow_itl: Connect to a drone simulated by crazyflow_itl instead of the radio.
+            connection: Send commands to the drone via radio or via UDP.
         """
         super().__init__(
             drones=drones,
@@ -442,7 +443,7 @@ class RealDroneRaceEnv(RealRaceCoreEnv, Env):
             dynamics=dynamics,
             sensor_range=sensor_range,
             control_mode=control_mode,
-            crazyflow_itl=crazyflow_itl,
+            connection=connection,
         )
 
     def reset(self, *, seed: int | None = None, options: dict | None = None) -> tuple[dict, dict]:
@@ -515,6 +516,7 @@ class RealMultiDroneRaceEnv(RealRaceCoreEnv, Env):
         dynamics: Dynamics,
         sensor_range: float = 0.5,
         control_mode: Literal["state", "attitude"] = "state",
+        connection: Literal["radio", "udp"] = "radio",
     ):
         """Initialize the multi-drone environment.
 
@@ -528,6 +530,7 @@ class RealMultiDroneRaceEnv(RealRaceCoreEnv, Env):
             sensor_range: Sensor range. Determines at which distance the exact position of the
                 gates and obstacles is reveiled.
             control_mode: Control mode of the drone.
+            connection: Send commands to the drone via radio or via UDP.
         """
         super().__init__(
             drones=drones,
@@ -538,6 +541,7 @@ class RealMultiDroneRaceEnv(RealRaceCoreEnv, Env):
             dynamics=dynamics,
             sensor_range=sensor_range,
             control_mode=control_mode,
+            connection=connection,
         )
 
     def reset(self, *, seed: int | None = None, options: dict | None = None) -> tuple[dict, dict]:

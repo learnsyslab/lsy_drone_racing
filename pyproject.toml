@@ -31,7 +31,7 @@ dependencies = [
     "packaging >= 24.0",
     "crazyflow >= 0.4",
     "mujoco>=3.3.0,<3.11.0", # unlock the mujoco version when gymnasium side is repaired
-    "mujoco-mjx>=3.3.0,<3.11.0", # Must match mujoco. mjx 4 depends on mujoco-core instead
+    "mujoco-mjx>=3.3.0,<3.11.0", # Not used directly. Constrains crazyflow's mjx to match the mujoco pin
     "jax >= 0.7",
     "warp-lang",
 ]
@@ -41,7 +41,7 @@ dependencies = [
 gpu = ["jax[cuda12]"]
 # option[deploy]: deploy to real drones
 deploy = [
-    "cflib2 @ git+https://github.com/bitcraze/crazyflie-lib-python-v2.git@6a1f0e7",
+    "cflib2 @ git+https://github.com/bitcraze/crazyflie-lib-python-v2.git@6a1f0e7", # TODO: switch to regular release
     "drone-estimators>=0.1.0",
 ]
 # option[rl]: train rl policy
@@ -146,7 +146,7 @@ RUST_LOG = "zenoh=error"
 
 ## feature [deploy]
 [tool.pixi.feature.deploy.activation.env]
-# Build cflib2 against crazyflie-link-rs with UDP support, to reach simulated drones
+# Build cflib2 against crazyflie-link-rs with UDP support. TODO: move to official release
 MATURIN_PEP517_ARGS = "--config 'patch.crates-io.crazyflie-link.git=\"https://github.com/bitcraze/crazyflie-link-rs\"' --config 'patch.crates-io.crazyflie-link.rev=\"2f59526adcfca367f75ede550668e12d4b4120ac\"'"
 
 [tool.pixi.feature.deploy.tasks]
@@ -161,18 +161,17 @@ packaging = ">=24,<26"  # Necessary for cflib2
 maturin = ">=1.13.3,<2"
 rust = ">=1.95.0,<1.96"
 
-## feature [crazyflow-itl]: run the deployment against drones simulated by crazyflow_itl
 [tool.pixi.feature.crazyflow-itl]
 platforms = ["linux-64"]
 
 [tool.pixi.feature.crazyflow-itl.activation.env]
-# Scout on a different multicast port than the lab (default 224.0.0.224:7446) and only accept
-# connections on localhost, so the simulated stack stays separate from nodes on other machines.
-# Overrides kilted's value because crazyflow-itl comes first in the crazyflow-itl environment
-ZENOH_CONFIG_OVERRIDE = 'listen/endpoints=["tcp/127.0.0.1:0"];scouting/multicast/enabled=true;scouting/multicast/address="224.0.0.224:7448"'
+# Isolate Zenoh from other machines by switching the multicast port. Must override kilted's settings
+ZENOH_CONFIG_OVERRIDE = 'listen/endpoints=["tcp/127.0.0.1:0"];scouting/multicast/address="224.0.0.224:7448";scouting/multicast/enabled=true'
+# Keep the simulated stack apart from ROS nodes on the default domain on this machine
+ROS_DOMAIN_ID = "42"
 
 [tool.pixi.feature.crazyflow-itl.tasks]
-itl-sim = { cmd = "python scripts/crazyflow_itl_sim.py", description = "Simulate the drones of a deploy config" }
+itl-sim = { cmd = "python scripts/crazyflow_itl_sim.py", description = "Simulate deployment" }
 itl-tests = { cmd = "python -m pytest -v -rxX tests/integration/test_deploy.py", env = { PYTEST_DISABLE_PLUGIN_AUTOLOAD = "1" }, description = "Test deployment against crazyflow_itl" }
 
 [tool.pixi.feature.crazyflow-itl.dependencies]
