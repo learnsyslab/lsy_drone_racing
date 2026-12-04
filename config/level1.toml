@@ -14,6 +14,8 @@ check_race_track = true
 check_drone_start_pos = true
 # Lets you practice your controller without putting up gates & obstacles, assumes nominal positions given below.
 real_track_objects = true
+# How commands reach the drone: "radio" for real drones, "udp" for drones simulated by crazyflow_itl.
+connection = "radio"
 
 [[deploy.drones]]
 id = 10
