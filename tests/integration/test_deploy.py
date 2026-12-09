@@ -71,7 +71,8 @@ def connector(tmp_path: Path) -> Iterator[ROSConnector]:
     """Run the simulator and estimator, and yield a connector to the drone's true pose."""
     config = load_config(Path(__file__).parents[2] / "config/level2.toml")
     drone = f"cf{config.deploy.drones[0]['id']}"
-    sim_cmd = [sys.executable, "scripts/crazyflow_itl_sim.py", "--config", "level2.toml"]
+    sim_config = write_config(tmp_path / "sim.toml", "state_controller.py", "state")
+    sim_cmd = [sys.executable, "scripts/crazyflow_itl_sim.py", "--config", str(sim_config)]
     est_cmd = [
         sys.executable,
         "-m",
@@ -88,7 +89,7 @@ def connector(tmp_path: Path) -> Iterator[ROSConnector]:
             running(est_cmd, tmp_path / "estimator.log", cwd=tmp_path),
         ):
             # Returns once the sim publishes the drone on /tf and the estimator its state
-            connector = ROSConnector(tf_names=[drone], estimator_names=[drone], timeout=300.0)
+            connector = ROSConnector(tf_names=[drone], estimator_names=[drone], timeout=30.0)
             try:
                 yield connector
             finally:
@@ -119,7 +120,7 @@ def test_track_completion(
     pos = []
     cmd = [sys.executable, "scripts/deploy.py", "--config", str(config)]
     with running(cmd, tmp_path / "deploy.log") as deploy:
-        deadline = time.monotonic() + 120.0
+        deadline = time.monotonic() + 90.0
         while deploy.poll() is None and time.monotonic() < deadline:
             pos.append(connector.tf_pos[drone])
             time.sleep(0.01)
@@ -145,7 +146,7 @@ def test_keyboard_interrupt(connector: ROSConnector, tmp_path: Path):
     cmd = [sys.executable, "scripts/deploy.py", "--config", str(config)]
     with running(cmd, tmp_path / "deploy.log") as deploy:
         # Arrange: wait until the drone is in flight
-        deadline = time.monotonic() + 60.0
+        deadline = time.monotonic() + 30.0
         while (
             connector.tf_pos[drone][2] < 0.5
             and deploy.poll() is None

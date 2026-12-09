@@ -172,7 +172,7 @@ ROS_DOMAIN_ID = "42"
 
 [tool.pixi.feature.crazyflow-itl.tasks]
 itl-sim = { cmd = "python scripts/crazyflow_itl_sim.py", description = "Simulate deployment" }
-itl-tests = { cmd = "python -m pytest -v -rxX tests/integration/test_deploy.py", env = { PYTEST_DISABLE_PLUGIN_AUTOLOAD = "1" }, description = "Test deployment against crazyflow_itl" }
+itl-tests = { cmd = "python -m pytest -v tests/integration/test_deploy.py", env = { PYTEST_DISABLE_PLUGIN_AUTOLOAD = "1" }, description = "Test deployment against crazyflow_itl" }
 
 [tool.pixi.feature.crazyflow-itl.dependencies]
 cffirmware = { git = "https://github.com/learnsyslab/crazyflow_itl.git", rev = "7c5c00fc1a1ce56d0e68d2e8199802cd8c4b8204", subdirectory = "recipes/cffirmware" }
