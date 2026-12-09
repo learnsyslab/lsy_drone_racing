@@ -132,9 +132,9 @@ submissions = 8
 [team17]
 name = "Quiet Donuts"
 github = "mathurin-lab"
-time = 5.194545454545454
-success_rate = 0.55
-submissions = 5
+time = 5.132
+success_rate = 0.5
+submissions = 6
 
 [team18]
 name = "multi-drone RL (MAADR)"

@@ -17,7 +17,7 @@ This competition is only for students of the ADR course at TUM. Students have to
 | 9 | XJI | 4.604 | 70 | 8 |
 | 10 | Kalman Sutra | 4.724 | 50 | 5 |
 | 11 | BreakFaster | 4.871 | 80 | 3 |
-| 12 | Quiet Donuts | 5.195 | 55 | 5 |
+| 12 | Quiet Donuts | 5.132 | 50 | 6 |
 | 13 | Terminal Velocity | 5.264 | 70 | 8 |
 | 14 | Barbie Drone | 5.915 | 65 | 5 |
 | 15 | Gate Crashers (MAADR) | 6.412 | 75 | 1 |
