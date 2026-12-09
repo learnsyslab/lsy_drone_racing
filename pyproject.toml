@@ -172,6 +172,7 @@ ROS_DOMAIN_ID = "42"
 
 [tool.pixi.feature.crazyflow-itl.tasks]
 itl-sim = { cmd = "python scripts/crazyflow_itl_sim.py", description = "Simulate deployment" }
+# Autoload must be disabled to prevent ROS plugins from registering
 itl-tests = { cmd = "python -m pytest -v tests/integration/test_deploy.py", env = { PYTEST_DISABLE_PLUGIN_AUTOLOAD = "1" }, description = "Test deployment against crazyflow_itl" }
 
 [tool.pixi.feature.crazyflow-itl.dependencies]
