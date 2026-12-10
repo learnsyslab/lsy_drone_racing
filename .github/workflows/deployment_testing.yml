@@ -1,0 +1,33 @@
+name: Deployment Testing 
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  deploy-itl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Pixi
+        uses: prefix-dev/setup-pixi@v0.9.3
+        with:
+          pixi-version: v0.70.0
+          cache: true
+          cache-write: ${{ github.event_name == 'push' && github.ref_name == 'main' }}
+          environments: crazyflow-itl
+          activate-environment: false
+          locked: true
+
+      - name: Cache ROS workspace  # Built by tools/setup_mocap.sh on activation
+        uses: actions/cache@v4
+        with:
+          path: ros_ws
+          key: ros-ws-${{ runner.os }}-${{ hashFiles('pixi.lock', 'tools/setup_mocap.sh') }}
+
+      - name: Run deployment tests
+        run: pixi run -e crazyflow-itl itl-tests -rA
