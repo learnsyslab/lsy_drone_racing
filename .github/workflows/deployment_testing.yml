@@ -13,13 +13,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Debug runner environment  # TEMP: find what corrupts CXX in colcon
-        run: |
-          echo "--- exported functions ---"; env | grep '^BASH_FUNC' || true
-          echo "--- multi-line variables ---"
-          python3 -c 'import os; [print(repr(k), repr(v[:300])) for k, v in os.environ.items() if "\n" in v]'
-          echo "--- CXX/CC ---"; env | grep -E '^(CXX|CC|CXXFLAGS)=' || true
-
       - name: Setup Pixi
         uses: prefix-dev/setup-pixi@v0.9.3
         with:
