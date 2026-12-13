@@ -50,6 +50,7 @@ def control_loop(rank: int, config: ConfigDict, start_barrier: Barrier):
         dynamics=config.sim.dynamics,
         sensor_range=config.env.sensor_range,
         control_mode=config.env.control_mode,
+        connection=config.deploy.connection,
     )
     try:
         options = {
