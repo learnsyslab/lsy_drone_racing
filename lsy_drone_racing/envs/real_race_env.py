@@ -347,28 +347,28 @@ class RealRaceCoreEnv:
                 gate_passed(drone_pos, drone_pos, gate_pos, gate_quat, reverse, (0.45, 0.45))
             )
 
+    def _brake_obs(self) -> dict[str, NDArray]:
+        """Latest state estimate of this drone, as the RL brake policy expects it."""
+        c, n = self._ros_connector, self.drone_name
+        return {
+            "pos": c.est_pos[n],
+            "quat": c.est_quat[n],
+            "vel": c.est_vel[n],
+            "ang_vel": c.est_ang_vel[n],
+        }
+
     def _brake(self, max_duration: float = 3.0, freq: float = 50.0) -> bool:
         """Bring the drone to hover with the RL brake policy, at most for `max_duration` seconds.
 
         Returns:
             True if the drone was stopped, False if the policy handed over early.
         """
-
-        def state() -> dict[str, NDArray]:
-            c, n = self._ros_connector, self.drone_name
-            return {
-                "pos": c.est_pos[n],
-                "quat": c.est_quat[n],
-                "vel": c.est_vel[n],
-                "ang_vel": c.est_ang_vel[n],
-            }
-
-        self.brake.reset(state())
+        self.brake.reset(self._brake_obs())
         t_next = time.perf_counter()
         for _ in range(int(max_duration * freq)):
             if not rclpy.ok() or not self.drone.is_connected:
                 return False
-            obs = state()
+            obs = self._brake_obs()
             if self.brake.stopped(obs):
                 logger.info("RL brake stopped the drone")
                 return True
@@ -397,7 +397,7 @@ class RealRaceCoreEnv:
                 stopped = False
                 try:
                     stopped = self._brake()
-                except Exception:
+                except (KeyError, ValueError, RuntimeError):
                     logger.exception("RL brake failed, handing over to return_to_start")
                 obs = self.obs()
                 self.drone.return_to_start(
