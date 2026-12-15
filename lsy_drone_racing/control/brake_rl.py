@@ -17,19 +17,17 @@ from scipy.spatial.transform import Rotation as R
 if TYPE_CHECKING:
     from numpy.typing import NDArray
 
-MAX_TILT_CMD = np.pi / 3
-MIN_HEIGHT = 0.10  # Training floor: lower counts as a crash
-STOP_VEL = 0.1
-STOP_ANG_VEL = 1.0
-STOP_COS_TILT = float(np.cos(np.deg2rad(5.0)))
-WEIGHTS = Path(__file__).parent / "brake_rl.npz"
-
-
 class BrakeRL:
     """RL brake policy.
 
     Call `reset` once at takeover, then `compute_control` at 50 Hz until `stopped` returns True.
     """
+
+    MAX_TILT_CMD = np.pi / 3
+    MIN_HEIGHT = 0.10  # Training floor: lower counts as a crash
+    STOP_VEL = 0.1
+    STOP_ANG_VEL = 1.0
+    STOP_COS_TILT = float(np.cos(np.deg2rad(5.0)))
 
     def __init__(self, drone_params: dict):
         """Load the actor weights.
@@ -37,7 +35,7 @@ class BrakeRL:
         Args:
             drone_params: Crazyflow drone parameters (needs mass, thrust_min, thrust_max).
         """
-        w = np.load(WEIGHTS)
+        w = np.load(Path(__file__).parent / "brake_rl.npz")
         self.layers = [(w[f"W{i}"], w[f"b{i}"]) for i in range(3)]
         self.thrust_min = float(drone_params["thrust_min"]) * 4
         self.thrust_max = float(drone_params["thrust_max"]) * 4
@@ -81,15 +79,15 @@ class BrakeRL:
         act = np.clip(x, -1.0, 1.0)
         self.act2, self.act1 = self.act1, act
         thrust = (act[2] + 1) / 2 * (self.thrust_max - self.thrust_min) + self.thrust_min
-        rpy = np.array([act[0] * MAX_TILT_CMD, act[1] * MAX_TILT_CMD, self.yaw0])
+        rpy = np.array([act[0] * self.MAX_TILT_CMD, act[1] * self.MAX_TILT_CMD, self.yaw0])
         return rpy, float(thrust)
 
-    @staticmethod
-    def stopped(obs: dict[str, NDArray]) -> bool:
+    @classmethod
+    def stopped(cls, obs: dict[str, NDArray]) -> bool:
         """Whether the drone is slow, barely rotating and nearly level."""
         cos_tilt = R.from_quat(obs["quat"]).as_matrix()[2, 2]
         return bool(
-            np.linalg.norm(obs["vel"]) < STOP_VEL
-            and np.linalg.norm(obs["ang_vel"]) < STOP_ANG_VEL
-            and cos_tilt > STOP_COS_TILT
+            np.linalg.norm(obs["vel"]) < cls.STOP_VEL
+            and np.linalg.norm(obs["ang_vel"]) < cls.STOP_ANG_VEL
+            and cos_tilt > cls.STOP_COS_TILT
         )

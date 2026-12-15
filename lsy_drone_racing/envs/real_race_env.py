@@ -23,7 +23,7 @@ from drone_estimators.ros import ROSConnector
 from gymnasium import Env
 from scipy.spatial.transform import Rotation as R
 
-from lsy_drone_racing.control.brake_rl import MIN_HEIGHT, BrakeRL
+from lsy_drone_racing.control.brake_rl import BrakeRL
 from lsy_drone_racing.envs.utils import gate_passed, load_gate_order, load_track
 from lsy_drone_racing.utils.checks import check_drone_start_pos, check_race_track
 from lsy_drone_racing.utils.crazyflie import Crazyflie
@@ -372,7 +372,7 @@ class RealRaceCoreEnv:
             if self.brake.stopped(obs):
                 logger.info("RL brake stopped the drone")
                 return True
-            if obs["pos"][2] < MIN_HEIGHT - 0.05:
+            if obs["pos"][2] < self.brake.MIN_HEIGHT - 0.05:
                 logger.warning("RL brake fell below its height limit, handing over")
                 return False
             rpy, thrust = self.brake.compute_control(obs)
