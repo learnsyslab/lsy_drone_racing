@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
+from scipy.spatial.transform import Rotation as R
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -22,18 +23,6 @@ STOP_VEL = 0.1
 STOP_ANG_VEL = 1.0
 STOP_COS_TILT = float(np.cos(np.deg2rad(5.0)))
 WEIGHTS = Path(__file__).parent / "brake_rl.npz"
-
-
-def quat2mat(quat: NDArray) -> NDArray:
-    """Rotation matrix from a scalar-last quaternion."""
-    x, y, z, w = quat
-    return np.array(
-        [
-            [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
-            [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
-            [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
-        ]
-    )
 
 
 class BrakeRL:
@@ -61,7 +50,7 @@ class BrakeRL:
 
     def reset(self, obs: dict[str, NDArray]) -> None:
         """Latch the takeover point and heading and clear the action history."""
-        rot = quat2mat(np.asarray(obs["quat"], dtype=np.float64))
+        rot = R.from_quat(obs["quat"]).as_matrix()
         self.yaw0 = float(np.arctan2(rot[1, 0], rot[0, 0]))
         self.p0 = np.asarray(obs["pos"], dtype=np.float64).copy()
         self.d_max = 0.0
@@ -70,7 +59,7 @@ class BrakeRL:
     def compute_control(self, obs: dict[str, NDArray]) -> tuple[NDArray, float]:
         """Return the attitude command [roll, pitch, yaw] in rad and the collective thrust in N."""
         pos = np.asarray(obs["pos"], dtype=np.float64)
-        rot = quat2mat(np.asarray(obs["quat"], dtype=np.float64))
+        rot = R.from_quat(obs["quat"]).as_matrix()
         self.d_max = max(self.d_max, float(np.linalg.norm(pos[:2] - self.p0[:2])))
         yaw = np.arctan2(rot[1, 0], rot[0, 0])
         c, s = np.cos(yaw), np.sin(yaw)
@@ -98,7 +87,7 @@ class BrakeRL:
     @staticmethod
     def stopped(obs: dict[str, NDArray]) -> bool:
         """Whether the drone is slow, barely rotating and nearly level."""
-        cos_tilt = quat2mat(np.asarray(obs["quat"], dtype=np.float64))[2, 2]
+        cos_tilt = R.from_quat(obs["quat"]).as_matrix()[2, 2]
         return bool(
             np.linalg.norm(obs["vel"]) < STOP_VEL
             and np.linalg.norm(obs["ang_vel"]) < STOP_ANG_VEL
