@@ -3,7 +3,8 @@
 The real environment hands the drone to this policy when a deployment ends (track finished, safety
 limits left or controller finished), before the high-level commander returns it to the start.
 
-`BrakeRL` runs on the CPU and loads the actor weights in `brake_rl.npz`.
+`BrakeRL` loads the actor weights in `brake_rl.npz` and runs the actor with JAX on the CPU. The
+actor is compiled when `BrakeRL` is created, so the first command at takeover has no compile delay.
 """
 
 from __future__ import annotations
@@ -11,11 +12,23 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import jax
+import jax.numpy as jnp
 import numpy as np
 from scipy.spatial.transform import Rotation as R
 
 if TYPE_CHECKING:
+    from jax import Array
     from numpy.typing import NDArray
+
+
+@jax.jit
+def actor(layers: list[tuple[Array, Array]], x: Array) -> Array:
+    """Actor forward pass. Every layer, including the output, is tanh."""
+    for W, b in layers:
+        x = jnp.tanh(W @ x + b)
+    return jnp.clip(x, -1.0, 1.0)
+
 
 class BrakeRL:
     """RL brake policy.
@@ -36,7 +49,9 @@ class BrakeRL:
             drone_params: Crazyflow drone parameters (needs mass, thrust_min, thrust_max).
         """
         w = np.load(Path(__file__).parent / "brake_rl.npz")
-        self.layers = [(w[f"W{i}"], w[f"b{i}"]) for i in range(3)]
+        # Weights committed to the CPU make the actor run there, even if JAX defaults to a GPU
+        self.device = jax.devices("cpu")[0]
+        self.layers = jax.device_put([(w[f"W{i}"], w[f"b{i}"]) for i in range(3)], self.device)
         self.thrust_min = float(drone_params["thrust_min"]) * 4
         self.thrust_max = float(drone_params["thrust_max"]) * 4
         hover = float(drone_params["mass"]) * 9.81
@@ -45,6 +60,8 @@ class BrakeRL:
         self.p0 = np.zeros(3)
         self.d_max = 0.0
         self.act1 = self.act2 = np.array([0.0, 0.0, self.hover_act])
+        # Compile now: at takeover the drone may still be flying fast
+        jax.block_until_ready(actor(self.layers, np.zeros(self.layers[0][0].shape[1])))
 
     def reset(self, obs: dict[str, NDArray]) -> None:
         """Latch the takeover point and heading and clear the action history."""
@@ -74,9 +91,7 @@ class BrakeRL:
                 self.act2,
             ]
         )
-        for W, b in self.layers:  # Every layer of the actor, including the output, is tanh
-            x = np.tanh(W @ x + b)
-        act = np.clip(x, -1.0, 1.0)
+        act = np.asarray(actor(self.layers, x), dtype=np.float64)
         self.act2, self.act1 = self.act1, act
         thrust = (act[2] + 1) / 2 * (self.thrust_max - self.thrust_min) + self.thrust_min
         rpy = np.array([act[0] * self.MAX_TILT_CMD, act[1] * self.MAX_TILT_CMD, self.yaw0])
