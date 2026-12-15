@@ -1,10 +1,46 @@
 """RL brake policy that stops the drone after the race and holds hover.
 
-The real environment hands the drone to this policy when a deployment ends (track finished, safety
-limits left or controller finished), before the high-level commander returns it to the start.
+The real environment hands the drone to this policy when a deployment ends (track finished, outside
+of the boundary or controller finished), before the high-level commander returns it to the start.
 
-`BrakeRL` loads the actor weights in `brake_rl.npz` and runs the actor with JAX on the CPU. The
-actor is compiled when `BrakeRL` is created, so the first command at takeover has no compile delay.
+`BrakeRL` loads the actor weights in `brake_rl.npz` and runs the actor with JAX on the CPU.
+
+Training setup:
+    Simulation: Crazyflow, first_principles dynamics, cf21B_500, 500 Hz physics.
+
+    Action (3, in [-1, 1]): roll and pitch commands scaled by MAX_TILT_CMD, collective thrust mapped
+    linearly onto [4 * thrust_min, 4 * thrust_max] of the drone parameters. Yaw is held at its value
+    at takeover. Sent as an attitude command at 50 Hz.
+
+    Observation (26), in the frame rotated by the current yaw:
+        0:3    linear velocity
+        3:12   rotation matrix, row-major
+        12:15  body angular velocity (not rotated)
+        15     height z
+        16:19  position relative to the takeover point
+        19     d_max, largest horizontal distance from the takeover point so far
+        20:23  last action
+        23:26  action before that
+    At takeover both action slots hold [0, 0, normalized hover thrust].
+
+    Reward per step:
+        -0.5  * tanh(|v| / 0.3)                speed
+        -10   * (d_max - previous d_max)       braking distance
+        -2    * max(0.35 - z, 0)               flying low
+        -0.1  * (1 - cos(tilt))                tilt
+        -0.02 * |angular velocity|             rotation
+        -0.05 * |action - previous action|^2   smoothness
+    Failure (z < 0.15 m, z > 2.0 m or tilt > 90 deg) ends the episode with -100 instead of the step
+    reward; -300 in a second run fine-tuned from the first.
+    Episodes last 3 s; the time limit is bootstrapped.
+
+    Takeover states: speed 0.5-7 m/s in any horizontal direction, velocity elevation +-0.3 rad,
+    height 0.4-1.5 m, roll/pitch +-0.6 rad, any yaw, angular velocity up to 3 rad/s per axis.
+    Domain randomization, per episode: mass +-5 g, thrust gain +-15% (thrust clipped after), 0-1
+    step action delay (observation and smoothness use the undelayed action). Gaussian observation
+    noise std 0.005 m / 0.03 m/s. World-frame disturbance force uniform in +-0.1 N per axis,
+    resampled every physics step.
+    Observations and rewards are not normalized.
 """
 
 from __future__ import annotations
@@ -49,7 +85,7 @@ class BrakeRL:
             drone_params: Crazyflow drone parameters (needs mass, thrust_min, thrust_max).
         """
         w = np.load(Path(__file__).parent / "brake_rl.npz")
-        # Weights committed to the CPU make the actor run there, even if JAX defaults to a GPU
+        # Weights committed to the CPU make the actor run there
         self.device = jax.devices("cpu")[0]
         self.layers = jax.device_put([(w[f"W{i}"], w[f"b{i}"]) for i in range(3)], self.device)
         self.thrust_min = float(drone_params["thrust_min"]) * 4
@@ -60,7 +96,7 @@ class BrakeRL:
         self.p0 = np.zeros(3)
         self.d_max = 0.0
         self.act1 = self.act2 = np.array([0.0, 0.0, self.hover_act])
-        # Compile now: at takeover the drone may still be flying fast
+        # Compile now
         jax.block_until_ready(actor(self.layers, np.zeros(self.layers[0][0].shape[1])))
 
     def reset(self, obs: dict[str, NDArray]) -> None:
