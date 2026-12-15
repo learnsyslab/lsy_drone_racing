@@ -10,7 +10,7 @@
   </br>
 </div>
 
-[![Python Version]][Python Version URL] [![Ruff Check]][Ruff Check URL] [![Documentation Status]][Documentation Status URL] [![Tests]][Tests URL]
+[![Python Version]][Python Version URL] [![Ruff Check]][Ruff Check URL] [![Documentation Status]][Documentation Status URL] [![Tests]][Tests URL] [![Deployment]][Deployment URL]
 
 [Python Version]: https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue  
 [Python Version URL]: https://www.python.org  
@@ -23,6 +23,9 @@
 
 [Tests]: https://github.com/learnsyslab/lsy_drone_racing/actions/workflows/testing.yml/badge.svg  
 [Tests URL]: https://github.com/learnsyslab/lsy_drone_racing/actions/workflows/testing.yml  
+
+[Deployment]: https://github.com/learnsyslab/lsy_drone_racing/actions/workflows/deployment.yml/badge.svg  
+[Deployment URL]: https://github.com/learnsyslab/lsy_drone_racing/actions/workflows/deployment.yml  
 
 ---
 

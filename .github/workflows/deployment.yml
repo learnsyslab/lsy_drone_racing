@@ -1,4 +1,4 @@
-name: Deployment Testing 
+name: Deployment
 
 on:
   push:
