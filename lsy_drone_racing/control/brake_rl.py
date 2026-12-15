@@ -3,7 +3,7 @@
 The real environment hands the drone to this policy when a deployment ends (track finished, safety
 limits left or controller finished), before the high-level commander returns it to the start.
 
-`BrakeRL` runs on the CPU with numpy only and loads the actor weights in `brake_rl.npz`.
+`BrakeRL` runs on the CPU and loads the actor weights in `brake_rl.npz`.
 """
 
 from __future__ import annotations
