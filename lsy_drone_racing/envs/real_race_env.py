@@ -361,7 +361,7 @@ class RealRaceCoreEnv:
         """Bring the drone to hover with the RL brake policy, at most for `max_duration` seconds.
 
         Returns:
-            True if the drone was stopped, False if the policy handed over early.
+            True if the drone was stopped, False if the policy gave up.
         """
         self.brake.reset(self._brake_obs())
         t_next = time.perf_counter()
@@ -373,20 +373,21 @@ class RealRaceCoreEnv:
                 logger.info("RL brake stopped the drone")
                 return True
             if obs["pos"][2] < self.brake.MIN_HEIGHT - 0.05:
-                logger.warning("RL brake fell below its height limit, handing over")
+                logger.warning("RL brake fell below its height limit, emergency stop")
                 return False
             rpy, thrust = self.brake.compute_control(obs)
             self.drone.send_action_attitude(rpy, thrust, self.drone_parameters)
             t_next = max(t_next + 1.0 / freq, time.perf_counter())
             time.sleep(max(0.0, t_next - time.perf_counter()))
-        logger.warning("RL brake did not stop the drone in time, handing over")
+        logger.warning("RL brake did not stop the drone in time, emergency stop")
         return False
 
     def close(self):
         """Close the environment.
 
         If the drone has taken off, the RL brake policy first stops it, then the drone tries to
-        return to the start position.
+        return to the start position. If the RL brake does not stop the drone, it is
+        emergency-stopped instead.
         Irrespective of succeeding or not, the drone will be stopped immediately afterwards or in
         case of errors, and close the connections to the ROSConnector. If the environment is
         closed while a KeyboardInterrupt is propagating (e.g. Ctrl-C during deployment), the drone
@@ -394,21 +395,17 @@ class RealRaceCoreEnv:
         """
         try:
             if self.data.taken_off and not isinstance(sys.exception(), KeyboardInterrupt):
-                stopped = False
-                try:
-                    stopped = self._brake()
-                except (KeyError, ValueError, RuntimeError):
-                    logger.exception("RL brake failed, handing over to return_to_start")
-                obs = self.obs()
-                self.drone.return_to_start(
-                    self.drones.pos[self.rank],
-                    {k: v[self.rank] for k, v in obs.items()},
-                    check_ok=rclpy.ok,
-                    # 0.15m above the frame of the highest gate
-                    return_height=self.gates.pos[:, 2].max() + 0.36 + 0.15,
-                    # Already stopped by the RL brake: do not fly on along the residual velocity
-                    breaking_distance=0.0 if stopped else 1.0,
-                )
+                if self._brake():
+                    obs = self.obs()
+                    self.drone.return_to_start(
+                        self.drones.pos[self.rank],
+                        {k: v[self.rank] for k, v in obs.items()},
+                        check_ok=rclpy.ok,
+                        # 0.15m above the frame of the highest gate
+                        return_height=self.gates.pos[:, 2].max() + 0.36 + 0.15,
+                        # Already stopped by the RL brake: do not fly on along the residual velocity
+                        breaking_distance=0.0,
+                    )
         finally:
             try:
                 self.drone.close(emergency_stop=True)
