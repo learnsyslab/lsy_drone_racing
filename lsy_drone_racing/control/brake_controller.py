@@ -3,7 +3,7 @@
 The real environment hands the drone to this policy when a deployment ends (track finished, outside
 of the boundary or controller finished), before the high-level commander returns it to the start.
 
-`BrakeRL` loads the actor weights in `brake_rl.npz` and runs the actor with JAX on the CPU.
+`BrakeController` loads the actor weights and runs the actor with JAX on the CPU.
 
 Training setup:
     Simulation: Crazyflow, first_principles dynamics, cf21B_500, 500 Hz physics.
@@ -58,15 +58,7 @@ if TYPE_CHECKING:
     from numpy.typing import NDArray
 
 
-@jax.jit
-def actor(layers: list[tuple[Array, Array]], x: Array) -> Array:
-    """Actor forward pass. Every layer, including the output, is tanh."""
-    for W, b in layers:
-        x = jnp.tanh(W @ x + b)
-    return jnp.clip(x, -1.0, 1.0)
-
-
-class BrakeRL:
+class BrakeController:
     """RL brake policy.
 
     Call `reset` once at takeover, then `compute_control` at 50 Hz until `stopped` returns True.
@@ -84,10 +76,10 @@ class BrakeRL:
         Args:
             drone_params: Crazyflow drone parameters (needs mass, thrust_min, thrust_max).
         """
-        w = np.load(Path(__file__).parent / "brake_rl.npz")
-        # Weights committed to the CPU make the actor run there
-        self.device = jax.devices("cpu")[0]
-        self.layers = jax.device_put([(w[f"W{i}"], w[f"b{i}"]) for i in range(3)], self.device)
+        w = np.load(Path(__file__).parent / "brake_controller_weights.npz")
+        # Weights committed to the CPU make the policy run there
+        device = jax.devices("cpu")[0]
+        self.layers = jax.device_put([(w[f"W{i}"], w[f"b{i}"]) for i in range(3)], device)
         self.thrust_min = float(drone_params["thrust_min"]) * 4
         self.thrust_max = float(drone_params["thrust_max"]) * 4
         hover = float(drone_params["mass"]) * 9.81
@@ -97,41 +89,73 @@ class BrakeRL:
         self.d_max = 0.0
         self.act1 = self.act2 = np.array([0.0, 0.0, self.hover_act])
         # Compile now
-        jax.block_until_ready(actor(self.layers, np.zeros(self.layers[0][0].shape[1])))
+        obs = {
+            "pos": np.zeros(3),
+            "quat": np.array([0.0, 0.0, 0.0, 1.0]),
+            "vel": np.zeros(3),
+            "ang_vel": np.zeros(3),
+        }
+        jax.block_until_ready(
+            self.policy(self.layers, obs, self.p0, self.d_max, self.act1, self.act2)
+        )
 
     def reset(self, obs: dict[str, NDArray]) -> None:
         """Latch the takeover point and heading and clear the action history."""
         rot = R.from_quat(obs["quat"]).as_matrix()
         self.yaw0 = float(np.arctan2(rot[1, 0], rot[0, 0]))
-        self.p0 = np.asarray(obs["pos"], dtype=np.float64).copy()
+        self.p0 = obs["pos"].copy()
         self.d_max = 0.0
         self.act1 = self.act2 = np.array([0.0, 0.0, self.hover_act])
 
     def compute_control(self, obs: dict[str, NDArray]) -> tuple[NDArray, float]:
         """Return the attitude command [roll, pitch, yaw] in rad and the collective thrust in N."""
-        pos = np.asarray(obs["pos"], dtype=np.float64)
-        rot = R.from_quat(obs["quat"]).as_matrix()
-        self.d_max = max(self.d_max, float(np.linalg.norm(pos[:2] - self.p0[:2])))
-        yaw = np.arctan2(rot[1, 0], rot[0, 0])
-        c, s = np.cos(yaw), np.sin(yaw)
-        rz_t = np.array([[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]])
-        x = np.concatenate(
-            [
-                rz_t @ np.asarray(obs["vel"], dtype=np.float64),
-                (rz_t @ rot).ravel(),
-                np.asarray(obs["ang_vel"], dtype=np.float64),
-                pos[2:3],
-                rz_t @ (pos - self.p0),
-                [self.d_max],
-                self.act1,
-                self.act2,
-            ]
-        )
-        act = np.asarray(actor(self.layers, x), dtype=np.float64)
+        self.d_max = max(self.d_max, float(np.linalg.norm(obs["pos"][:2] - self.p0[:2])))
+        act = np.asarray(self.policy(self.layers, obs, self.p0, self.d_max, self.act1, self.act2))
         self.act2, self.act1 = self.act1, act
         thrust = (act[2] + 1) / 2 * (self.thrust_max - self.thrust_min) + self.thrust_min
         rpy = np.array([act[0] * self.MAX_TILT_CMD, act[1] * self.MAX_TILT_CMD, self.yaw0])
         return rpy, float(thrust)
+
+    @staticmethod
+    @jax.jit
+    def policy(
+        layers: list[tuple[Array, Array]],
+        obs: dict[str, Array],
+        p0: Array,
+        d_max: float,
+        act1: Array,
+        act2: Array,
+    ) -> Array:
+        """Compute the action from the drone state and the controller memory."""
+        x = BrakeController.actor_obs(obs, p0, d_max, act1, act2)
+        return BrakeController.actor(layers, x)
+
+    @staticmethod
+    def actor_obs(
+        obs: dict[str, Array], p0: Array, d_max: float, act1: Array, act2: Array
+    ) -> Array:
+        """Assemble the actor observation in the frame rotated by the current yaw."""
+        rot = R.from_quat(obs["quat"])
+        yaw_inv = R.from_euler("z", rot.as_euler("xyz")[2]).inv()
+        return jnp.concatenate(
+            [
+                yaw_inv.apply(obs["vel"]),
+                (yaw_inv * rot).as_matrix().ravel(),
+                obs["ang_vel"],
+                obs["pos"][2:3],
+                yaw_inv.apply(obs["pos"] - p0),
+                jnp.array([d_max]),
+                act1,
+                act2,
+            ]
+        )
+
+    @staticmethod
+    def actor(layers: list[tuple[Array, Array]], x: Array) -> Array:
+        """Actor forward pass. Every layer, including the output, is tanh."""
+        for W, b in layers:
+            x = jnp.tanh(W @ x + b)
+        return jnp.clip(x, -1.0, 1.0)
 
     @classmethod
     def stopped(cls, obs: dict[str, NDArray]) -> bool:

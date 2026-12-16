@@ -23,7 +23,7 @@ from drone_estimators.ros import ROSConnector
 from gymnasium import Env
 from scipy.spatial.transform import Rotation as R
 
-from lsy_drone_racing.control.brake_rl import BrakeRL
+from lsy_drone_racing.control.brake_controller import BrakeController
 from lsy_drone_racing.envs.utils import gate_passed, load_gate_order, load_track
 from lsy_drone_racing.utils.checks import check_drone_start_pos, check_race_track
 from lsy_drone_racing.utils.crazyflie import Crazyflie
@@ -124,7 +124,7 @@ class RealRaceCoreEnv:
         control_params = load_control_params("mellinger", drone_config["drone"])["core"]
         self.drone_parameters.update(pwm_min=control_params["pwm_min"])
         self.drone_parameters.update(pwm_max=control_params["pwm_max"])
-        self.brake = BrakeRL(self.drone_parameters)
+        self.brake_controller = BrakeController(self.drone_parameters)
         assert connection in ["radio", "udp"], f"Invalid connection {connection}"
         if connection == "udp":
             self.drone = Crazyflie(f"udp://127.0.0.1:{19850 + rank}", self.drone_name)
@@ -363,23 +363,22 @@ class RealRaceCoreEnv:
         Returns:
             True if the drone was stopped, False if the policy gave up.
         """
-        self.brake.reset(self._brake_obs())
+        self.brake_controller.reset(self._brake_obs())
         t_next = time.perf_counter()
         for _ in range(int(max_duration * freq)):
             if not rclpy.ok() or not self.drone.is_connected:
                 return False
             obs = self._brake_obs()
-            if self.brake.stopped(obs):
-                logger.info("RL brake stopped the drone")
+            if self.brake_controller.stopped(obs):
                 return True
-            if obs["pos"][2] < self.brake.MIN_HEIGHT - 0.05:
-                logger.warning("RL brake fell below its height limit, emergency stop")
+            if obs["pos"][2] < self.brake_controller.MIN_HEIGHT - 0.05:
+                logger.warning("Emergency stop: Braking violated the height limit")
                 return False
-            rpy, thrust = self.brake.compute_control(obs)
+            rpy, thrust = self.brake_controller.compute_control(obs)
             self.drone.send_action_attitude(rpy, thrust, self.drone_parameters)
             t_next = max(t_next + 1.0 / freq, time.perf_counter())
             time.sleep(max(0.0, t_next - time.perf_counter()))
-        logger.warning("RL brake did not stop the drone in time, emergency stop")
+        logger.warning("Emergency stop: Could not brake in time")
         return False
 
     def close(self):
