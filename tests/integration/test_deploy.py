@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
+import toml
 
 pytest.importorskip("rclpy")
 pytest.importorskip("crazyflow_itl")
@@ -38,15 +39,11 @@ ENV = os.environ | {"PYTHONUNBUFFERED": "1", "JAX_PLATFORMS": "cpu"}
 
 def write_config(path: Path, controller: str, control_mode: str) -> Path:
     """Write a copy of level2.toml that deploys the controller to the simulator."""
-    text = (Path(__file__).parents[2] / "config/level2.toml").read_text()
-    for key, value in [
-        ("connection", '"udp"'),
-        ("file", f'"{controller}"'),
-        ("control_mode", f'"{control_mode}"'),
-    ]:
-        text, n = re.subn(rf"(?m)^{key}\s*=.*$", f"{key} = {value}", text)
-        assert n == 1, f"Expected one {key} entry in level2.toml, found {n}"
-    path.write_text(text)
+    config = toml.load(Path(__file__).parents[2] / "config/level2.toml")
+    config["controller"]["file"] = controller
+    config["env"]["control_mode"] = control_mode
+    config["deploy"]["connection"] = "udp"
+    path.write_text(toml.dumps(config))
     return path
 
 

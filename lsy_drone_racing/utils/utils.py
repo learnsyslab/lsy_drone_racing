@@ -10,8 +10,11 @@ from typing import TYPE_CHECKING, Type
 
 import toml
 from ml_collections import ConfigDict
+from pydantic import ValidationError
 
 from lsy_drone_racing.control.controller import Controller
+from lsy_drone_racing.utils.multi_schema import MultiRaceConfig
+from lsy_drone_racing.utils.single_schema import RaceConfig
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -56,16 +59,36 @@ def load_controller(path: Path) -> Type[Controller]:
 
 
 def load_config(path: Path) -> ConfigDict:
-    """Load the race config file.
+    """Load and validate the race config file.
 
     Args:
         path: Path to the config file.
 
     Returns:
-        The configuration.
+        The configuration with the defaults of ``single_schema`` or ``multi_schema`` filled in.
     """
     assert path.exists(), f"Configuration file not found: {path}"
     assert path.suffix == ".toml", f"Configuration file has to be a TOML file: {path}"
 
     with open(path, "r") as f:
-        return ConfigDict(toml.load(f))
+        raw = toml.load(f)
+    try:
+        return ConfigDict(validate_config(raw))
+    except ValidationError as e:
+        raise ValueError(f"Invalid configuration file {path}:\n{e}") from e
+
+
+def validate_config(raw: dict[str, Any]) -> dict[str, Any]:
+    """Validate a parsed race config and return it with all defaults filled in.
+
+    Args:
+        raw: The parsed TOML file.
+
+    Returns:
+        The expanded configuration. ``env.id`` selects the single- or multi-drone schema. Values
+        of the wrong type are rejected instead of converted; integers are accepted for floats.
+    """
+    env = raw.get("env")
+    multi = isinstance(env, dict) and env.get("id") == "MultiDroneRacing-v0"
+    model = MultiRaceConfig if multi else RaceConfig
+    return model.model_validate(raw, strict=True).model_dump(exclude_none=True)
