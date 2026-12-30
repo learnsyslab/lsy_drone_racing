@@ -178,19 +178,22 @@ def test_terminated_true_when_n_gates_passed_finished():
 
 
 @pytest.mark.unit
-def test_disabled_drones_out_of_bounds():
-    """``_disabled_drones`` flags a drone positioned above pos_limit_high."""
-    env = make_env()
+@pytest.mark.parametrize(("axis", "value"), [(1, -1.25), (2, 1.75)])
+def test_disabled_drones_out_of_bounds(axis: int, value: float):
+    """Disable drones beyond the configured wall or ceiling but inside the default room."""
+    track = load_config(CONFIG_PATH / "level0.toml").env.track
+    track.safety_limits.pos_limit_low[1] = -1.0
+    track.safety_limits.pos_limit_high[2] = 1.5
+    env = make_env(track=track)
     env.reset()
     data = env.unwrapped.data
-    # Place the drone well above the z upper limit (2.5). Shape: (n_worlds, n_drones, 3).
-    pos = env.unwrapped.data.sim_data.states.pos.at[..., 2].set(5.0)
+    pos = data.sim_data.states.pos.at[..., axis].set(value)
     data = data.replace(
         sim_data=data.sim_data.replace(states=data.sim_data.states.replace(pos=pos))
     )
     contact_check_fn = env.unwrapped.build_contact_check_fn()
     data = _update_disabled_drones(data, contact_check_fn(data))
-    assert bool(jp.all(data.disabled_drones)), "drone above pos_limit_high should be disabled"
+    assert bool(jp.all(data.disabled_drones))
     env.close()
 
 
